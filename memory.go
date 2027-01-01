@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -98,6 +99,48 @@ func (m memory) offers(drives, nina []string, root string) []offer {
 		add(offer{Captures: []string{dir}})
 	}
 	return all
+}
+
+// finder looks for a connected ASIAIR once at a time, in the background. A drive
+// may take long to answer, as when macOS asks for permission to use it.
+type finder struct {
+	mu      sync.Mutex
+	known   []string
+	looked  bool // known is an answer
+	looking chan struct{}
+}
+
+// find waits for the first answer, but not long. Later it gives the last answer
+// unless a new one comes at once.
+func (f *finder) find(drives func() []string) []string {
+	f.mu.Lock()
+	looking := f.looking
+	if looking == nil {
+		looking = make(chan struct{})
+		f.looking = looking
+		go func() {
+			found := findASIAIR(drives, time.Minute)
+			f.mu.Lock()
+			f.known, f.looked, f.looking = found, true, nil
+			f.mu.Unlock()
+			close(looking)
+		}()
+	}
+	wait := 2 * time.Second
+	if f.looked {
+		wait = 200 * time.Millisecond
+	}
+	f.mu.Unlock()
+	select {
+	case <-looking:
+	case <-time.After(wait):
+		f.mu.Lock()
+		f.looked = true // the next ones do not wait as long
+		f.mu.Unlock()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.known
 }
 
 // findASIAIR looks in the connected drives for the folders that ASIAIR writes.

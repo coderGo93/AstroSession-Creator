@@ -15,6 +15,9 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `collection.go`: opcion `all`, toda la coleccion con horas y noches sin flats; solo lee
 - `preview.go`, `fitsimage.go`, `photos.go`: imagenes de la coleccion (JPG y PNG de `Final`, FITS a color) y fotos de cada
   noche; solo leen. `walkPhotos` (`scan.go`) lee varios encabezados a la vez sin cambiar el orden
+- `outlook.go`: vista previa apilada de cada objeto, guardada en la computadora; `stack.go` lee y suma los lights, `align.go`
+  los alinea por estrellas y `develop.go` aclara el resultado. Solo leen. `shelf` y `files` (`window.go`): la coleccion no
+  espera a la lectura de fotos, pero si a una transferencia
 - `sessions.go`: escribe `PixInsight/All sessions.txt` si el objeto esta en varios equipos
 - `window.go`: lo que hace la ventana, sin Wails (`desk`); usa el mismo motor que la terminal. `dialog.go`: convierte
   las preguntas del motor en preguntas de la ventana (interfaz `front` de `ui.go`) y recuerda las respuestas

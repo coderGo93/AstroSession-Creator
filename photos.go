@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,11 +18,11 @@ const kindRejected = "Rejected"
 // Photos lists the photos of a night folder of the collection: lights, those
 // set aside, and flats. It only reads their headers.
 func (d *desk) Photos(night string) ([]Photo, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.lib.Root == "" || !contains(d.lib.Root, night) {
-		return nil, errors.New("that folder is not in the library")
+	if err := d.inLibrary(night); err != nil {
+		return nil, err
 	}
+	d.files.RLock()
+	defer d.files.RUnlock()
 	objects := night
 	for range 4 { // <object>/<year>/<month>/<night>
 		objects = filepath.Dir(objects)

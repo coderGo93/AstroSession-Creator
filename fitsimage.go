@@ -6,7 +6,6 @@ import (
 	"image"
 	"math"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -136,25 +135,27 @@ func bayerColors(pattern string) []int {
 
 // stretch returns the curve that leaves the sky at stretchTarget.
 func stretch(values []float64, white float64) func(float64) float64 {
-	sample := make([]float64, 0, 20000)
-	for i := 0; i < len(values); i += len(values)/20000 + 1 {
-		sample = append(sample, values[i])
+	plane := make([]float32, len(values))
+	brightest := 0.0
+	for i, v := range values {
+		plane[i] = float32(v)
+		brightest = max(brightest, v)
 	}
-	sort.Float64s(sample)
-	sky := sample[len(sample)/2]
 	if white == 0 {
-		white = sample[len(sample)-1]
+		white = brightest
 	}
-	for i, v := range sample {
-		sample[i] = math.Abs(v - sky)
-	}
-	sort.Float64s(sample)
-	black := max(sky-2.8*1.4826*sample[len(sample)/2], 0)
+	sky, noise := middle(plane)
+	return brightnessCurve(max(sky-2.8*noise, 0), sky, white, stretchTarget)
+}
+
+// brightnessCurve goes from 0 at black to 1 at white, and gives the sky the
+// brightness of target. It is the midtones curve of PixInsight.
+func brightnessCurve(black, sky, white, target float64) func(float64) float64 {
 	if white <= black || sky <= black { // a flat color
 		return func(v float64) float64 { return min(max(v/max(white, 1), 0), 1) }
 	}
 	tone := func(m, x float64) float64 { return (m - 1) * x / ((2*m-1)*x - m) }
-	middle := tone(stretchTarget, (sky-black)/(white-black))
+	middle := tone(target, (sky-black)/(white-black))
 	return func(v float64) float64 {
 		x := (v - black) / (white - black)
 		if x <= 0 {

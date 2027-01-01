@@ -133,6 +133,13 @@ main h2 { margin: 32px 0 8px; font-size: 17px; font-weight: 600; }
 .others button { width: 72px; height: 48px; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: var(--surface); }
 .others button:hover { border-color: var(--dash); }
 .others [aria-pressed=true] { border-color: var(--accent); }
+.making { display: grid; place-items: center; height: min(52vh, 480px); background: #000; color: #9aa5b8; }
+.making svg { width: 150px; animation: breathe 1.4s ease-in-out infinite; }
+.frame + .prog { height: 4px; margin: 8px 0 0; background: var(--surface); }
+.prog[hidden] { display: none; }
+.others button { position: relative; color: var(--dim); }
+.others svg { width: 48px; }
+.others span { position: absolute; inset: auto 0 0; background: #000000b3; color: #fff; font-size: 11px; line-height: 1.5; text-align: center; }
 .others img { display: block; width: 100%; height: 100%; object-fit: cover; }
 #back { width: fit-content; margin-bottom: 8px; }
 .night { margin: 0; }
@@ -174,4 +181,16 @@ dt { color: var(--text); }
 dd { margin: 0; }
 .bar { height: 8px; border-radius: 4px; background: var(--surface); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.loading { height: 4px; margin-top: 20px; border-radius: 2px; overflow: hidden; background: var(--surface); }
+.loading i { display: block; width: 30%; height: 100%; border-radius: 2px; background: var(--accent); animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
+.ghost { animation: breathe 1.4s ease-in-out infinite; }
+.ghost:hover { background: none; }
+.ghost i { height: 12px; border-radius: 4px; background: var(--surface); }
+.ghost i + i { margin-top: 10px; }
+.ghost span:nth-child(2) i { width: 180px; }
+.ghost span:nth-child(2) i + i { width: 96px; }
+.ghost span:nth-child(3) i { width: 64px; margin-left: auto; }
+@keyframes breathe { 50% { opacity: .45; } }
+.tabs button:disabled, #root:disabled { opacity: .45; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .loading i { width: 100%; opacity: .5; } }

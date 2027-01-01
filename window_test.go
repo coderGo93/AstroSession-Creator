@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -465,4 +467,62 @@ func TestWindowDialogOpensNearby(t *testing.T) {
 	want("photos", filepath.Dir(d.src))
 	want("logs", filepath.Join(d.src, "log"))
 	want("library", filepath.Dir(w.lib.Root))
+}
+
+// A drive may take long to answer. Meanwhile the collection can be opened.
+func TestWindowDoesNotWaitToShowTheCollection(t *testing.T) {
+	d := newDrive(t)
+	night := filepath.Join(d.root, filepath.FromSlash(asiair+"M101/2026/Mar/Night_17"))
+	writeFITS(t, filepath.Join(night, "Lights", "a.fit"), "", "EXPTIME = 180")
+	w, _ := d.window("")
+	w.mu.Lock() // as while photos are read
+	defer w.mu.Unlock()
+	opened := make(chan error, 1)
+	go func() {
+		c, err := w.Collection()
+		if err == nil && len(c.Objects) != 1 {
+			err = fmt.Errorf("%d objects", len(c.Objects))
+		}
+		if _, other := w.Photos(night); err == nil {
+			err = other
+		}
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the collection waited for the photos")
+	}
+}
+
+func TestFinderWaitsOnlyOnce(t *testing.T) {
+	drive := t.TempDir()
+	writeFile(t, filepath.Join(drive, "Autorun", "Light", "M101", "a.fit"), "x")
+	stuck := make(chan struct{})
+	var calls atomic.Int32
+	slow := func() []string { calls.Add(1); <-stuck; return []string{drive} }
+	var f finder
+	start := time.Now()
+	for range 4 {
+		if got := f.find(slow); got != nil {
+			t.Errorf("found %q before the answer", got)
+		}
+	}
+	if took := time.Since(start); took > 3500*time.Millisecond {
+		t.Errorf("four searches took %v", took)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d searches at once", n)
+	}
+	f.mu.Lock()
+	looking := f.looking
+	f.mu.Unlock()
+	close(stuck)
+	<-looking
+	if got := f.find(slow); !reflect.DeepEqual(got, []string{drive}) {
+		t.Errorf("after the answer: %q", got)
+	}
 }

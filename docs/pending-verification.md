@@ -8,10 +8,9 @@ Built, but not yet checked in real conditions. Remove each line once it is confi
 - [ ] Finding a real ASIAIR drive (by its `Autorun` or `Plan` folder), by USB and over the network.
 - [ ] Windows: remembered folders, and the photos folder and logs of a real N.I.N.A. (read from `%LOCALAPPDATA%\NINA`, as its source code writes them).
 - [ ] Linux: the program and `AstroSession.command`.
-- [ ] `AstroSession.command` opened with a double click in Finder (only run from Terminal).
-- [ ] Release workflow with Go 1.27: tests on the three systems, the macOS app and the new assets.
 - [ ] Windows: disconnecting a drive halfway and completing the transfer (its test cannot run there).
-- [ ] Windows: the tests pass, but the window has only been compiled. Opening it, WebView2, dragging a folder, icon, sharpness on high-density screens, and the SmartScreen warning.
+- [ ] Windows: dragging a folder to the window, sharpness on high-density screens, and the SmartScreen warning (each release opens the window on a GitHub Windows and transfers fake photos).
+- [ ] Quick preview with a mono camera, and with photos of N.I.N.A. (only tested with an ASI2600MC Pro and ASIAIR).
 - [ ] macOS: the window on an Intel Mac and on macOS 12; the permission for external drives, which may be asked again after each update.
 - [ ] macOS: closing with the red button during a transfer (only the quit and close commands were tested).
 - [ ] Opening Finder or Explorer with "Open folder".

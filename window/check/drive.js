@@ -19,6 +19,7 @@
     $('tabC').click();
     await until(() => document.querySelectorAll('.card').length == 2, 'collection');
     await log($('main').innerText); document.querySelector('.card').click(); await until(() => $('back'), 'an object');
+    await until(() => $('main').innerText.includes('Quick preview from 3 Triband lights'), 'a quick preview'); await wait(700);
     document.querySelector('.night').open = true;
     await until(() => document.querySelectorAll('.grid img').length && [...document.querySelectorAll('.grid img')].every(i => i.naturalWidth > 50), 'the photos of a night');
     await log($('main').innerText); await wait(700); document.querySelector('.grid button').click();

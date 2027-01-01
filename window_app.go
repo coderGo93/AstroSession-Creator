@@ -59,6 +59,8 @@ func (w *Window) UseLogs(dir string, night int) (Review, error) { return w.desk.
 func (w *Window) Missing(chosen []int) (string, error)          { return w.desk.Missing(chosen) }
 func (w *Window) Collection() (Collection, error)               { return w.desk.Collection() }
 func (w *Window) Photos(night string) ([]Photo, error)          { return w.desk.Photos(night) }
+func (w *Window) Preview(object string) error                   { return w.desk.Preview(object) }
+func (w *Window) StopPreview()                                  { w.desk.StopPreview() }
 func (w *Window) Show(path string) error                        { return w.desk.Show(path) }
 func (w *Window) Quit()                                         { w.app.Quit() }
 
@@ -152,6 +154,8 @@ func openWindow() bool {
 		},
 	})
 	w.desk.onStep = func(s Step) { w.app.Event.Emit("step", s) }
+	w.desk.onCollect = func(files int) { w.app.Event.Emit("collecting", files) }
+	w.desk.onOutlook = func(s OutlookStep) { w.app.Event.Emit("preview", s) }
 	w.desk.talk.onProgress = func(_ float64, text string) { w.app.Event.Emit("reading", text) }
 
 	options := application.WebviewWindowOptions{

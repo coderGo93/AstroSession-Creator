@@ -34,6 +34,7 @@ type placeTotal struct {
 
 // shot is a photo of the collection.
 type shot struct {
+	Path   string
 	Night  time.Time
 	Taken  time.Time // zero when unknown
 	Flat   bool
@@ -199,7 +200,7 @@ func readCollection(places []place, loc *time.Location, progress func(files int)
 						nights[night] = n
 					}
 					filter := header["FILTER"]
-					total.Shots = append(total.Shots, shot{night, takenAt(header, path, loc), kind == kindFlat, filter, settingsFrom(header)})
+					total.Shots = append(total.Shots, shot{path, night, takenAt(header, path, loc), kind == kindFlat, filter, settingsFrom(header)})
 					if kind == kindFlat {
 						n.flats[strings.ToLower(filter)] = true
 						return

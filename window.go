@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,13 +16,20 @@ import (
 // the terminal; here there is only what several objects at once need. It does
 // not know about the window library, so that it can be tested without it.
 type desk struct {
-	mu      sync.Mutex // one thing at a time
-	start   string
-	now     func() time.Time
-	memory  memory
-	talk    *dialog
-	onStep  func(Step)
-	gallery gallery
+	mu        sync.Mutex // one thing at a time
+	start     string
+	now       func() time.Time
+	memory    memory
+	talk      *dialog
+	onStep    func(Step)
+	gallery   gallery
+	outlooks  outlooks
+	onOutlook func(OutlookStep)
+	onCollect func(files int)
+	asiair    finder
+	// The collection is looked at while photos are read, so it does not use mu.
+	shelf   atomic.Pointer[library] // where the objects are
+	files   sync.RWMutex            // a transfer changes the library
 	lib     library
 	existed bool // the library was there, so if it is not, its drive is missing
 	sources []string
@@ -50,7 +58,7 @@ type item struct {
 
 // newDesk makes the window the screen of the program.
 func newDesk(start, memoryFile string, now func() time.Time, answer func(prompt) (string, bool)) *desk {
-	d := &desk{start: start, now: now, memory: loadMemory(memoryFile), talk: &dialog{answer: answer}}
+	d := &desk{start: start, now: now, memory: loadMemory(memoryFile), talk: &dialog{answer: answer}, onOutlook: func(OutlookStep) {}, onCollect: func(int) {}}
 	d.talk.forget()
 	screen = d.talk
 	return d
@@ -60,8 +68,21 @@ func newDesk(start, memoryFile string, now func() time.Time, answer func(prompt)
 // missing folder would look like a new library.
 func (d *desk) connected() error {
 	d.existed = d.existed || isFolder(d.lib.Root)
-	if d.existed && !isFolder(d.lib.Root) || !isFolder(filepath.Dir(d.lib.Root)) {
-		return fmt.Errorf("the folder of your objects is not there: %s. Connect its drive and try again", d.lib.Root)
+	return isConnected(d.lib.Root, d.existed)
+}
+
+func isConnected(root string, existed bool) error {
+	if existed && !isFolder(root) || !isFolder(filepath.Dir(root)) {
+		return fmt.Errorf("the folder of your objects is not there: %s. Connect its drive and try again", root)
+	}
+	return nil
+}
+
+// inLibrary fails for a folder or file that is not in the library on screen. It
+// does not wait for what is being read.
+func (d *desk) inLibrary(path string) error {
+	if lib := d.shelf.Load(); lib == nil || !contains(lib.Root, path) {
+		return errors.New("that folder is not in the library")
 	}
 	return nil
 }
@@ -105,7 +126,6 @@ func (d *desk) Near(what string) string {
 type Home struct {
 	Root     string // "" if it has to be chosen
 	Searched string
-	Others   []string // folders with photos used before, or a connected ASIAIR
 }
 
 // Open finds the library: near the program or, if not, the last one used.
@@ -126,6 +146,8 @@ func (d *desk) Open() Home {
 
 func (d *desk) keepIn(root string, isLibrary bool) {
 	d.lib, d.existed = library{Root: root, Plain: !isLibrary}, isFolder(root)
+	lib := d.lib
+	d.shelf.Store(&lib)
 	d.items = nil
 	if d.memory.Library != root {
 		d.memory.Library = root
@@ -133,16 +155,10 @@ func (d *desk) keepIn(root string, isLibrary bool) {
 	}
 }
 
-func (d *desk) home() Home {
-	h := Home{Root: d.lib.Root, Searched: d.start}
-	for _, o := range d.offers() {
-		h.Others = append(h.Others, o.String())
-	}
-	return h
-}
+func (d *desk) home() Home { return Home{Root: d.lib.Root, Searched: d.start} }
 
 func (d *desk) offers() []offer {
-	return d.memory.offers(findASIAIR(drives, 3*time.Second), findNINA(), d.lib.Root)
+	return d.memory.offers(d.asiair.find(drives), findNINA(), d.lib.Root)
 }
 
 // UseLibrary keeps the objects in the library that dir has. Without one, it
@@ -784,6 +800,9 @@ type Result struct {
 // Transfer moves the chosen objects one after another, and stops at the first
 // one with a problem.
 func (d *desk) Transfer(chosen []int) (Result, error) {
+	d.StopPreview()
+	d.files.Lock()
+	defer d.files.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	items, err := d.batch(chosen)
@@ -904,6 +923,7 @@ type Kept struct {
 	Rejected          int
 	Folders           []string
 	Pictures          []Picture
+	Preview           *Outlook // nil with too few lights
 }
 
 // Setup is a program and camera with which an object was photographed.
@@ -930,19 +950,24 @@ type Collection struct {
 
 // Collection reads the whole library and changes nothing.
 func (d *desk) Collection() (Collection, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	c := Collection{Root: d.lib.Root}
-	if err := d.connected(); err != nil {
+	d.files.RLock() // the photos of a transfer can still be read meanwhile, not moved
+	defer d.files.RUnlock()
+	lib := d.shelf.Load()
+	if lib == nil {
+		return Collection{}, errors.New("choose first where your objects are kept")
+	}
+	c := Collection{Root: lib.Root}
+	if err := isConnected(lib.Root, true); err != nil && isConnected(lib.Root, false) != nil {
 		return c, err
 	}
-	places, err := d.lib.places()
+	places, err := lib.places()
 	if err != nil {
 		return c, err
 	}
+	jobs := make(map[string]outlookJob)
 	all, unreadable, err := readCollection(places, d.now().Location(), func(files int) {
-		if d.talk.onProgress != nil && files%25 == 0 {
-			d.talk.onProgress(-1, plural(files, "photo"))
+		if files%25 == 0 {
+			d.onCollect(files)
 		}
 	})
 	if err != nil {
@@ -979,6 +1004,7 @@ func (d *desk) Collection() (Collection, error) {
 				k.Pictures = append(k.Pictures, Picture(pic))
 			}
 		}
+		k.Preview = d.outlook(o, lib.Root, jobs)
 		for _, n := range o.eachNight() {
 			night := KeptNight{When: nightLabel(n.Night), Folder: n.Dir, Flats: n.Flats, Logs: n.Logs, Rejected: n.Discarded}
 			if len(o.Places) > 1 {
@@ -1003,15 +1029,16 @@ func (d *desk) Collection() (Collection, error) {
 		c.Objects = append(c.Objects, k)
 	}
 	c.Hours = formatHours(sum)
+	d.outlooks.mu.Lock()
+	d.outlooks.jobs = jobs
+	d.outlooks.mu.Unlock()
 	return c, nil
 }
 
 // Show opens a folder of the library in Finder or Explorer.
 func (d *desk) Show(path string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.lib.Root == "" || !contains(d.lib.Root, path) {
-		return errors.New("that folder is not in the library")
+	if err := d.inLibrary(path); err != nil {
+		return err
 	}
 	return openFolder(path)
 }

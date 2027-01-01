@@ -2,7 +2,7 @@
 
 check.py <program built with the tags "window windowtest production"> <folder for the reports>
 """
-import datetime, os, pathlib, random, shutil, struct, subprocess, sys, tempfile, time
+import datetime, math, os, pathlib, random, shutil, struct, subprocess, sys, tempfile, time
 
 program, reports = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2]).absolute()
 shutil.rmtree(reports, ignore_errors=True)
@@ -16,13 +16,15 @@ night = datetime.datetime.combine(datetime.date.today() - datetime.timedelta(day
 
 
 def sky(seed):
-    """A noisy sky with stars, always the same for the same name."""
-    some = random.Random(seed)
+    """A noisy sky, with the same stars in all the photos of an object."""
+    some, stars = random.Random(seed), random.Random(seed.split("_")[0])
     pixels = [some.randint(900, 1100) - 32768 for _ in range(600 * 400)]
     for _ in range(40):
-        x, y = some.randint(4, 595), some.randint(4, 395)
-        for i in range(16):
-            pixels[(y + i // 4) * 600 + x + i % 4] = some.randint(5000, 32767)
+        x, y, light = stars.randint(20, 570), stars.randint(20, 370), stars.randint(8000, 50000)
+        for i in range(169):
+            dx, dy = i % 13 - 6, i // 13 - 6
+            at = (y + dy) * 600 + x + dx
+            pixels[at] = min(pixels[at] + int(light * math.exp(-(dx * dx + dy * dy) / 8)), 32767)
     return struct.pack(f">{len(pixels)}h", *pixels)
 
 

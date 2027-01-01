@@ -42,7 +42,7 @@ if [ -z "$latest" ]; then
 	echo "Could not check for updates; using the installed version."
 elif [ "$latest" != "$installed" ] || [ ! -x "$run" ]; then
 	echo "Downloading AstroSession $latest..."
-	download || { rm -rf "$dir/new"; echo "The download failed; using the installed version."; }
+	download || { rm -rf "$dir/new"; failed=yes; echo "The download failed; using the installed version."; }
 fi
 
 if [ ! -x "$run" ]; then
@@ -50,6 +50,16 @@ if [ ! -x "$run" ]; then
 	exit 1
 fi
 if [ "$(uname -s)" = Darwin ]; then
-	exec open "$app" --args "$PWD" # it looks for your objects here
+	open "$app" --args "$PWD" || exit 1 # it looks for your objects here
+	# Terminal would leave this window open. Only this one is closed, and Terminal
+	# quits if it has no others. It waits outside for this script to end.
+	if [ "$TERM_PROGRAM" = Apple_Terminal ] && [ -z "$failed" ]; then
+		perl -MPOSIX -e 'fork and exit; setsid(); open STDIN, "</dev/null"; open STDOUT, ">/dev/null"; open STDERR, ">/dev/null"; sleep 1; exec "osascript", "-e", shift' "
+			tell application \"Terminal\"
+				close (every window whose tty of tab 1 is \"$(tty)\") saving no
+				if (count windows) is 0 then quit
+			end tell"
+	fi
+	exit 0
 fi
 exec "./$run" # launched by relative path, it looks for your objects here

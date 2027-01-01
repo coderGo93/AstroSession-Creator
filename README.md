@@ -14,6 +14,7 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **Mostly Enter**: It finds a connected ASIAIR drive and the photos folder and logs of N.I.N.A., remembers the folders used in each computer, and proposes the night and the object from the photos. When it finishes, it offers the next object.
 - **Exposure and Flats**: The preview adds up the hours per filter, tonight and in total, and warns about filters without flats.
 - **Your Whole Collection**: The Collection tab shows every object with your finished picture, its hours and nights. Open one to see the equipment, exposures, gain and temperature of each filter, and each night with its rejected lights and missing flats. In the terminal, type `all` when it asks for the photos. It only reads.
+- **Quick Preview**: Open an object and it stacks its lights by itself: it applies the flats, aligns the stars, and improves in front of you. It shows if you have enough light before opening PixInsight, and does not replace it. It uses the filter with most hours, and is kept in your computer.
 - **Look at Any Photo**: Open a night to see its lights, rejected lights and flats, in color and stretched, without opening PixInsight. The arrows go to the next one.
 - **What You Have**: It shows how many objects and nights you have when it opens, and the nights of the object you choose.
 - **History**: `AstroSession history.csv`, next to your objects, records where every file came from and where it went.

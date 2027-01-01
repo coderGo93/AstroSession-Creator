@@ -36,6 +36,7 @@ type gallery struct {
 	photos chan struct{} // room for several FITS at once, which take little
 	paths  map[string]string
 	shrunk map[string][]byte
+	made   map[string][]byte // pictures without a file
 	size   int
 }
 
@@ -77,7 +78,7 @@ func (g *gallery) offer(pictures []picture) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.paths == nil {
-		g.paths, g.shrunk = make(map[string]string), make(map[string][]byte)
+		g.paths, g.shrunk, g.made = make(map[string]string), make(map[string][]byte), make(map[string][]byte)
 		g.full = make(chan struct{}, 2)
 		g.photos = make(chan struct{}, min(max(runtime.NumCPU()/2, 2), 6))
 	}
@@ -90,9 +91,10 @@ func (g *gallery) offer(pictures []picture) {
 func (g *gallery) get(ctx context.Context, id string, side int) ([]byte, error) {
 	g.mu.Lock()
 	path, ok := g.paths[id]
+	made := g.made[id]
 	room := g.full
 	g.mu.Unlock()
-	if !ok {
+	if !ok && made == nil {
 		return nil, errors.New("unknown picture")
 	}
 	if data := g.kept(id, side); data != nil {
@@ -121,7 +123,9 @@ func (g *gallery) get(ctx context.Context, id string, side int) ([]byte, error) 
 	// the others come from it.
 	var large *image.RGBA
 	var err error
-	if data := g.kept(id, maxPictureSide); data != nil {
+	if made != nil {
+		large, err = decodePicture(bytes.NewReader(made))
+	} else if data := g.kept(id, maxPictureSide); data != nil {
 		large, err = decodePicture(bytes.NewReader(data))
 	} else if large, err = openPicture(path); err == nil {
 		large = average(large, maxPictureSide)

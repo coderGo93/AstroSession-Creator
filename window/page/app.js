@@ -36,10 +36,13 @@ const payload = e => e.data;
 const tidy = s => s.replace(/Night_\d+ (\w+ \d+), (\d+ to \d+)/g, '$2 $1').replaceAll('_', ' ');
 
 // view is what is on screen: library, transfer or collection.
-let view = '', home = {}, review = null, off = new Set(), busy = false;
+let view = '', home = {}, review = null, off = new Set();
+// reading is what the program does for the transfer, also while the collection is
+// on screen. Only moving files blocks the rest.
+let reading = null, moving = false, kept = null;
 
 const say = text => { $('live').textContent = text; };
-const show = (...kids) => { main.replaceChildren(...kids.flat(9).filter(x => x)); main.scrollTop = 0; };
+const show = (...kids) => { stopPreview(); main.removeAttribute('aria-busy'); main.replaceChildren(...kids.flat(9).filter(x => x)); main.scrollTop = 0; };
 const footer = (...kids) => { foot.hidden = !kids.length; foot.replaceChildren(...kids); };
 function fail(e) {
   main.querySelector('.err')?.remove();
@@ -47,16 +50,29 @@ function fail(e) {
   main.scrollTop = 0;
 }
 
-// work runs one thing at a time. If it takes long, it says so.
-async function work(text, job) {
-  if (busy) return;
-  busy = true;
-  const slow = setTimeout(() => {
-    footer(); main.setAttribute('aria-busy', 'true'); say(text);
-    show(h('h1', {}, text), h('div', {className: 'sub', id: 'reading'}, 'Nothing is moved while reading.'));
-  }, 200);
-  try { return await job(); } finally { clearTimeout(slow); main.removeAttribute('aria-busy'); busy = false; }
+const onMac = navigator.platform.startsWith('Mac');
+const patience = onMac ? 'If macOS asks for permission to use the drive, allow it.' : 'The drive is taking long to answer.';
+const loadingBar = () => h('div', {className: 'loading', role: 'progressbar', 'aria-label': 'Reading'}, h('i'));
+
+// readingView says at once that something is happening, and how far it is.
+function readingView() {
+  const now = reading;
+  view = 'transfer'; current('T'); footer(); say(now.text);
+  show(h('h1', {}, now.text), loadingBar(), h('div', {className: 'sub', id: 'reading'}, now.count || 'Nothing is moved while reading.'));
+  main.setAttribute('aria-busy', 'true');
+  setTimeout(() => { if (reading == now && !now.count && $('reading')) $('reading').textContent = patience; }, 2500);
 }
+// task runs a job for the transfer. The answer of an older one is not used.
+// At the start, behind is set: the user may already be in the collection.
+async function task(text, job, behind) {
+  const mine = reading = {text, count: ''};
+  if (!behind || !view) { view = 'transfer'; current('T'); }
+  const slow = setTimeout(() => { if (reading == mine && view == 'transfer') readingView(); }, 120);
+  try { const r = await job(); return reading == mine ? r : undefined; }
+  catch (e) { if (reading == mine) throw e; }
+  finally { clearTimeout(slow); if (reading == mine) reading = null; }
+}
+const setMoving = on => { moving = on; $('tabT').disabled = $('tabC').disabled = $('root').disabled = on; };
 
 function setHome(h2) { home = h2; $('root').textContent = home.Root ? '\u200e' + home.Root : ''; }
 
@@ -70,37 +86,37 @@ function libraryView(searched) {
     h('button', {className: 'empty half', id: 'choose', onclick: chooseLibrary}, dipper(), h('b', {}, 'Drag the folder here, or click'), h('span', {}, 'Nothing is created until your first transfer.')));
 }
 async function chooseLibrary() {
-  if (busy) return;
+  if (moving) return;
   try { const dir = await go('Choose', 'library', 'Folder of your objects'); if (dir) await library(dir, false); } catch (e) { fail(e); }
 }
 async function library(dir, create) {
   try {
-    const found = await work('Looking for your objects…', () => go('UseLibrary', dir, create));
+    const found = await task('Looking for your objects…', () => go('UseLibrary', dir, create));
     if (!found) return;
     if (!found.Root) return libraryView(found.Searched);
-    setHome(found); review = null; await read([]);
+    setHome(found); review = kept = null; await read([]);
   } catch (e) { libraryView(); fail(e); }
 }
 
 // ---- The photos
 
-async function load(text, job) {
+let trouble = null; // why the last reading failed
+async function load(text, job, behind) {
+  trouble = null;
   try {
-    const r = await work(text, job);
+    const r = await task(text, job, behind);
     if (!r) return;
-    review = r; off.clear(); transferView();
-  } catch (e) {
-    transferView(); fail(e);
-    if (!review) footer(h('div', {className: 'line'}, h('p', {}, 'Nothing was moved.'), h('button', {className: 'act main', id: 'retry', onclick: start}, 'Try again')));
-  }
+    review = r; off.clear();
+  } catch (e) { trouble = e; }
+  if (view == 'transfer') transferView();
 }
-const read = paths => load('Reading your photos…', () => go('Read', paths));
+const read = (paths, behind) => load(paths.length ? 'Reading your photos…' : 'Looking for new photos…', () => go('Read', paths), behind);
 async function choosePhotos() {
-  if (busy) return;
+  if (moving) return;
   try { const dir = await go('Choose', 'photos', 'Folder with your photos'); if (dir) await read([dir]); } catch (e) { fail(e); }
 }
 async function chooseLogs() {
-  if (busy) return;
+  if (moving) return;
   try { const dir = await go('Choose', 'logs', 'Folder with the logs'); if (dir) await load('Reading the logs…', () => go('UseLogs', dir, review.Current)); } catch (e) { fail(e); }
 }
 
@@ -132,7 +148,14 @@ const places = () => review?.Others?.length ? h('select', {'aria-label': 'Folder
 const remarks = () => (review?.Remarks || []).map(r => h('p', {className: 'lead warn'}, r));
 
 function transferView() {
+  if (reading) return readingView();
   view = 'transfer'; current('T');
+  reviewView();
+  if (!trouble) return;
+  fail(trouble);
+  if (!review) footer(h('div', {className: 'line'}, h('p', {}, 'Nothing was moved.'), h('button', {className: 'act main', id: 'retry', onclick: start}, 'Try again')));
+}
+function reviewView() {
   if (!review?.Objects?.length) {
     footer();
     return show(h('h1', {className: 'sr'}, 'Transfer'), remarks(), review?.Others?.length ? h('div', {className: 'sub'}, 'Used before:', places()) : null,
@@ -179,15 +202,15 @@ async function ready() {
 // ---- Moving
 
 async function run() {
-  if (busy) return;
+  if (moving || reading) return;
   const ids = chosen();
-  busy = true;
+  setMoving(true);
   main.querySelectorAll('input,select,button').forEach(e => { e.disabled = true; });
   ids.forEach(i => $('s' + i).replaceChildren('Waiting'));
   footer(h('div', {className: 'prog', role: 'progressbar', 'aria-label': 'Transfer', 'aria-valuemin': 0, 'aria-valuemax': 100, id: 'bar'}, h('i')),
     h('div', {className: 'nums'}, h('span', {id: 'now'}, 'Starting'), h('span', {id: 'left', className: 'bits'}, 'Keep the drive connected')));
   say('Transfer started');
-  try { const r = await go('Transfer', ids); busy = false; r.OK ? done(r) : stopped(r.Problems || [], r.Left); } catch (e) { busy = false; stopped([String(e?.message ?? e)], null); }
+  try { const r = await go('Transfer', ids); setMoving(false); r.OK ? done(r) : stopped(r.Problems || [], r.Left); } catch (e) { setMoving(false); stopped([String(e?.message ?? e)], null); }
 }
 Events.On('step', e => {
   const s = payload(e), bar = $('bar'), cell = $('s' + s.Object);
@@ -197,12 +220,12 @@ Events.On('step', e => {
   if (s.Text) $('left').textContent = `${tidy(review.Objects[s.Object].Title)}: ${s.Text}`;
   if (s.Done) { cell.replaceChildren(check(), 'Done'); cell.classList.add('good'); } else cell.textContent = 'Moving';
 });
-Events.On('reading', e => { const line = $('reading'); if (line) line.textContent = payload(e); });
+Events.On('reading', e => { if (reading) reading.count = payload(e); const line = $('reading'); if (line && reading) line.textContent = payload(e); });
 Events.On('busy', () => { const text = 'The window can close when this finishes'; if ($('now')) $('now').textContent = text; say(text); });
 
 function done(r) {
   say('Transfer finished');
-  review = null;
+  review = kept = null;
   show(h('h1', {}, 'Done. Your photos are in place'), h('div', {className: 'sub'}, `${plural(r.Files, 'file')} in ${plural(r.Arrived.length, 'object')}`),
     h('ul', {}, r.Arrived.map(a => h('li', {}, h('div', {className: 'obj'}, check(), h('div', {}, h('div', {className: 'name'}, tidy(a.Title)), a.Total && h('div', {className: 'bits'}, 'You now have ' + a.Total)))))),
     r.Problems?.length && h('div', {className: 'list warn'}, r.Problems.map(p => h('div', {}, p))),
@@ -216,7 +239,7 @@ function done(r) {
 const isPath = s => /^(\/|[A-Za-z]:|\\\\)/.test(s);
 function stopped(problems, left) {
   say('The transfer stopped');
-  review = null;
+  review = kept = null;
   show(h('h1', {}, 'The transfer stopped'), left != null && h('div', {className: 'sub'}, `${plural(left, 'light')} ${left == 1 ? 'is' : 'are'} still in the source.`),
     h('p', {className: 'lead'}, 'What did not arrive is still in its place. Is the drive connected, and does it have space? Trying again goes on with what is missing.'),
     h('div', {className: 'list warn', id: 'problems'}, problems.filter(p => !isPath(p) && !p.startsWith('Run the program again')).map(p => h('div', {}, p))),
@@ -258,6 +281,11 @@ Events.On('question', e => {
   if (!dialog.open) dialog.showModal();
 });
 
+// The quick preview of the object on screen, while it is being made.
+let previewing = null;
+function stopPreview() { if (previewing) { previewing = null; go('StopPreview'); } }
+Events.On('preview', e => { const s = payload(e); if (previewing?.object == s.Object) previewing.step(s); });
+
 // ---- The collection, in three steps: the objects, one object, one photo
 
 const firstPhotos = 24, kinds = [['Lights', 'Lights'], ['Rejected', 'Rejected'], ['Flats', 'Flats']];
@@ -289,8 +317,10 @@ function viewer(list, at, origin) {
   const side = () => Math.max(innerWidth, innerHeight);
   const turn = by => { if (at + by >= 0 && at + by < list.length) { at += by; draw(); } };
   const back = h('button', {className: 'act', onclick: () => turn(-1)}, 'Previous'), next = h('button', {className: 'act', onclick: () => turn(1)}, 'Next');
+  const opener = h('button', {className: 'act', onclick: () => open(list[at].Path)}, 'Open in its app');
   const draw = () => {
     const p = list[at];
+    opener.hidden = !p.Path;
     image.replaceChildren(photo(p, side(), p.Name));
     text.replaceChildren(h('b', {}, p.Name), h('div', {className: 'bits'}, [p.Time, p.How].filter(x => x).join(', ')));
     count.textContent = `${at + 1} of ${list.length}`;
@@ -299,7 +329,7 @@ function viewer(list, at, origin) {
     if (list[at + 1]) new Image().src = picture(list[at + 1], side()); // ready for the next arrow
   };
   box.replaceChildren(image, h('div', {className: 'line'}, text, h('div', {className: 'acts'}, list.length > 1 && [count, back, next],
-    h('button', {className: 'act', onclick: () => open(list[at].Path)}, 'Open in its app'), h('button', {className: 'act', onclick: () => box.close()}, 'Close'))));
+    opener, h('button', {className: 'act', onclick: () => box.close()}, 'Close'))));
   box.onkeydown = e => { const by = {ArrowLeft: -1, ArrowRight: 1}[e.key]; if (by) { e.preventDefault(); turn(by); } };
   box.onclick = e => { if (e.target == box) box.close(); };
   box.onclose = () => { image.replaceChildren(); const from = origin(at); from?.focus(); from?.scrollIntoView({block: 'nearest'}); };
@@ -307,26 +337,47 @@ function viewer(list, at, origin) {
 }
 
 
-let kept = null, order = 'last', opened = null;
+let order = 'last', opened = null;
 const picture = (p, side) => `/picture?id=${encodeURIComponent(p.ID)}&side=${Math.round(side * Math.min(devicePixelRatio || 1, 2))}`;
 // A picture that cannot be read leaves its place to the drawing.
 const photo = (p, side, alt) => h('img', {src: picture(p, side), alt, loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(dipper())});
 const open = path => go('Show', path).catch(e => { $('viewer').close(); fail(e); });
 
+// The list that was already read is shown at once, and read again behind.
 async function collectionView() {
-  try {
-    const c = await work('Reading your collection…', () => go('Collection'));
-    if (!c) return;
-    kept = c; objectsView();
-  } catch (e) { fail(e); }
+  view = 'collection';
+  kept ? objectsView() : waitingView();
+  try { await collect(); if (view == 'collection' && !opened && kept) objectsView(opened, true); }
+  catch (e) { if (view == 'collection' && !opened) { if (!kept) show(h('h1', {}, 'Your collection'), h('button', {className: 'act lead', onclick: collectionView}, 'Try again')); fail(e); } }
 }
+let collecting = null, opening = null; // opening: where the objects are is not known yet
+function collect() {
+  collecting ||= (async () => {
+    await opening;
+    let c;
+    do { c = await go('Collection'); } while (c.Root != home.Root); // another was chosen meanwhile
+    kept = c;
+  })().finally(() => { collecting = null; });
+  return collecting;
+}
+// waitingView has the shape of the list that will come.
+function waitingView() {
+  opened = null; current('C'); footer(); say('Reading your collection');
+  show(h('h1', {}, 'Your collection'), h('div', {className: 'sub', id: 'collecting'}, 'Reading your photos…'),
+    h('ul', {className: 'kept', 'aria-hidden': 'true'}, [0, 1, 2, 3, 4].map(i => h('li', {}, h('div', {className: 'card ghost', style: `animation-delay:${i * 90}ms`}, h('span', {className: 'thumb'}), h('span', {}, h('i'), h('i')), h('span', {}, h('i'), h('i')))))));
+  main.setAttribute('aria-busy', 'true');
+  const line = $('collecting');
+  setTimeout(() => { if (line.isConnected && line.textContent == 'Reading your photos…') line.textContent = patience; }, 2500);
+}
+Events.On('collecting', e => { if ($('collecting')) $('collecting').textContent = `${plural(payload(e), 'photo')} read…`; });
 
 const orders = {
   last: ['Last photographed', () => 0], // as they come
   hours: ['Most hours', (a, b) => b.Seconds - a.Seconds],
   name: ['Name', (a, b) => tidy(a.Name).localeCompare(tidy(b.Name), undefined, {numeric: true})],
 };
-function objectsView(back) {
+function objectsView(back, again) {
+  const scroll = again ? main.scrollTop : 0, focused = again && document.activeElement?.dataset?.name;
   view = 'collection'; opened = null; current('C'); footer();
   const c = kept;
   if (!c.Objects?.length) return show(h('h1', {}, 'Nothing here yet'), h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'));
@@ -337,29 +388,61 @@ function objectsView(back) {
     h('div', {className: 'sub'}, `${plural(c.Objects.length, 'object')}, ${plural(c.Lights, 'light')}`),
     c.Unreadable > 0 && h('p', {className: 'warn'}, `${plural(c.Unreadable, 'photo')} could not be read and ${c.Unreadable == 1 ? 'is' : 'are'} not in the totals.`),
     h('ul', {className: 'kept'}, sorted.map(o => h('li', {}, h('button', {className: 'card', 'data-name': o.Name, onclick: () => objectView(o)},
-      h('span', {className: 'thumb'}, o.Pictures?.length ? photo(o.Pictures[0], 96, '') : dipper()),
+      h('span', {className: 'thumb'}, o.Pictures?.length || o.Preview?.Picture ? photo(o.Pictures?.[0] || o.Preview.Picture, 96, '') : dipper()),
       h('span', {}, h('b', {}, tidy(o.Name)), h('span', {className: 'bits'}, [...new Set((o.Setups || []).flatMap(s => s.Filters.map(f => f.Name)))].join(', ')),
         o.NoFlats?.length > 0 && h('span', {className: 'warn'}, `${plural(o.NoFlats.length, 'night')} without all the flats`)),
       h('span', {className: 'time'}, o.Hours, h('small', {}, plural(o.Nights, 'night')), h('small', {}, tidy(o.Last))))))));
-  if (back) [...main.querySelectorAll('.card')].find(e => e.dataset.name == back)?.focus();
+  if (back || focused) [...main.querySelectorAll('.card')].find(e => e.dataset.name == (back || focused))?.focus();
+  if (again) main.scrollTop = scroll;
 }
 
 function objectView(o) {
   view = 'collection'; opened = o; footer();
-  const pictures = o.Pictures || [];
-  let shown = pictures[0];
-  const frame = h('button', {className: 'frame', onclick: () => viewer(pictures, pictures.indexOf(shown), seen => { choose(pictures[seen]); return frame; })});
+  const finals = o.Pictures || [], quick = o.Preview;
+  let shown = null;
+  const pictures = () => quick?.Picture ? [...finals, quick.Picture] : finals;
+  const frame = h('button', {className: 'frame', onclick: () => {
+    if (shown.ID) viewer(pictures(), pictures().findIndex(p => p.ID == shown.ID), seen => { choose(pictures()[seen]); return frame; });
+  }});
+  const tiles = h('div', {className: 'others', role: 'group', 'aria-label': 'Pictures'});
+  const caption = h('span', {}), progress = h('div', {className: 'prog', hidden: true, 'aria-hidden': 'true'}, h('i'));
   const choose = p => {
     shown = p;
-    frame.replaceChildren(photo(p, 900, `${tidy(o.Name)}: ${p.Name}`), h('span', {}, p.Name));
-    strip.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.id == p.ID));
+    const isQuick = p == quick || p == quick?.Picture;
+    frame.replaceChildren(p.ID ? photo(p, 900, `${tidy(o.Name)}: ${p.Name}`) : h('div', {className: 'making'}, dipper()), caption);
+    caption.textContent = isQuick ? quickText() : p.Name;
+    drawTiles();
+    if (isQuick && !quick.Picture && !previewing && !quick.Problem) makePreview();
   };
-  const strip = h('div', {className: 'others', role: 'group', 'aria-label': 'Pictures'}, pictures.length > 1 && pictures.map(p =>
-    h('button', {'data-id': p.ID, title: p.Name, 'aria-label': p.Name, onclick: () => choose(p)}, photo(p, 72, ''))));
+  const tile = (p, name) => h('button', {title: name, 'aria-label': name, 'aria-pressed': shown == p, onclick: () => { choose(p); tiles.querySelector('[aria-pressed=true]')?.focus(); }}, p.ID ? photo(p, 72, '') : dipper(), p == quick || p == quick?.Picture ? h('span', {}, 'Preview') : '');
+  const drawTiles = () => { if (finals.length + !!quick > 1) tiles.replaceChildren(...finals.map(p => tile(p, p.Name)), ...(quick ? [tile(quick.Picture || quick, 'Quick preview')] : [])); };
+  const quickText = () => {
+    const all = `${quick.Total} ${quick.What}`;
+    if (quick.Problem) return `No quick preview: ${quick.Problem}.`;
+    if (previewing) return quick.Picture ? `Quick preview with ${quick.Used} of ${all}. It keeps improving…` : `Making a quick preview: ${quick.Seen || 0} of ${all}…`;
+    return quick.Used < quick.Total ? `Quick preview from ${quick.Used} of ${all}. The others are cloudy or do not match.` : `Quick preview from ${all}`;
+  };
+  const makePreview = () => {
+    previewing = {object: o.Name, step: s => {
+      const showing = shown == quick || shown == quick.Picture;
+      const better = s.Picture && s.Picture.ID != quick.Picture?.ID;
+      Object.assign(quick, {Used: s.Used, Seen: s.Seen, Problem: s.Problem});
+      progress.hidden = s.Done; progress.firstChild.style.transform = `scaleX(${s.Seen / s.Total})`;
+      if (s.Done) { previewing = null; say(quickText()); }
+      if (!better) { if (showing) caption.textContent = quickText(); return; }
+      // The next one replaces it only when it is ready, so that it does not blink.
+      const ready = new Image();
+      ready.onload = () => { const now = shown == quick || shown == quick.Picture; quick.Picture = s.Picture; if (now) choose(s.Picture); else drawTiles(); };
+      ready.src = picture(s.Picture, 900);
+    }};
+    caption.textContent = quickText(); progress.hidden = false;
+    go('Preview', o.Name).catch(e => { previewing = null; progress.hidden = true; quick.Problem = String(e?.message ?? e); caption.textContent = quickText(); });
+  };
   show(h('button', {className: 'link', id: 'back', onclick: () => objectsView(o.Name)}, 'All your objects'),
     h('div', {className: 'top'}, h('h1', {}, tidy(o.Name)), h('div', {className: 'acts'}, o.Folders.map((f, i) => h('button', {className: 'act', onclick: () => open(f)}, o.Folders.length > 1 ? `Open folder ${i + 1}` : 'Open folder')))),
     h('div', {className: 'sub'}, `${o.Hours} in ${plural(o.Nights, 'night')}. Last: ${tidy(o.Last)}`),
-    pictures.length ? [frame, strip] : h('p', {className: 'lead bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
+    (finals.length || quick) && [frame, progress, tiles],
+    !finals.length && h('p', {className: 'bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
     h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`)),
       (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))])),
     h('section', {}, h('h2', {}, 'Nights'), (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n))),
@@ -373,17 +456,17 @@ function objectView(o) {
           photos,
           n.Folder && h('button', {className: 'link', onclick: () => open(n.Folder)}, n.Logs ? `Open folder, with ${plural(n.Logs, 'log')}` : 'Open folder'));
       })));
-  if (shown) choose(shown);
+  if (finals.length || quick) choose(finals[0] || quick.Picture || quick);
   $('back').focus({preventScroll: true});
 }
 
 function current(tab) { for (const t of 'TC') $('tab' + t).setAttribute('aria-current', t == tab ? 'page' : 'false'); }
-$('tabT').onclick = () => { if (!busy && view != 'library') transferView(); };
-$('tabC').onclick = () => { if (!busy && view != 'library') collectionView(); };
-$('root').onclick = () => { if (!busy) libraryView(); };
+$('tabT').onclick = () => { if (!moving && view != 'library') transferView(); };
+$('tabC').onclick = () => { if (!moving && view != 'library') collectionView(); };
+$('root').onclick = () => { if (!moving) libraryView(); };
 Events.On('dropped', e => {
   const paths = payload(e);
-  if (busy || !paths?.length) return;
+  if (moving || !paths?.length) return;
   view == 'library' ? library(paths[0], false) : read(paths);
 });
 addEventListener('keydown', e => {
@@ -392,11 +475,11 @@ addEventListener('keydown', e => {
 
 async function start() {
   try {
-    const found = await work('Looking for your objects…', () => go('Open'));
-    if (!found) return;
-    setHome(found);
+    opening = go('Open').then(setHome);
+    await task('Looking for your objects…', () => opening, true);
     if (!home.Root) return libraryView();
-    await read([]);
+    await read([], true);
+    if (!moving) collect().catch(() => {}); // ready for when it is opened, where it says what failed
   } catch (e) { libraryView(); fail(e); }
 }
 start();
