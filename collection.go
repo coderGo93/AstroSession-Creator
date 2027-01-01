@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -129,6 +130,71 @@ func (c collected) eachNight() (nights []*keptNight) {
 	}
 	sort.SliceStable(nights, func(i, j int) bool { return nights[i].Night.After(nights[j].Night) })
 	return nights
+}
+
+// all returns the lights of the night.
+func (n *keptNight) all() (all []settings) {
+	for _, lights := range n.Lights {
+		all = append(all, lights...)
+	}
+	return all
+}
+
+// mainAngles returns the camera angle of each place: the one of its night with
+// more lights.
+func mainAngles(nights []*keptNight) map[string]float64 {
+	angles, most := make(map[string]float64), make(map[string]int)
+	for _, n := range nights {
+		all := n.all()
+		if a := middleAngle(all); a > 0 && len(all) > most[n.Place] {
+			angles[n.Place], most[n.Place] = a, len(all)
+		}
+	}
+	return angles
+}
+
+// sameNumber returns the night folders that PixInsight would mix. Its WBPP
+// script separates the nights with the keyword Night, but it only reads what
+// follows in the name: Night_21 of February and of March are the same for it.
+func sameNumber(nights []*keptNight) (mixed []string) {
+	months := make(map[int][]string)
+	for _, n := range nights {
+		day := folderDate(n.Night)
+		if month := day.Format("January 2006"); !slices.Contains(months[day.Day()], month) {
+			months[day.Day()] = append(months[day.Day()], month)
+		}
+	}
+	for day := 1; day <= 31; day++ {
+		if len(months[day]) > 1 {
+			mixed = append(mixed, fmt.Sprintf("Night_%02d of %s", day, strings.Join(months[day], " and ")))
+		}
+	}
+	return mixed
+}
+
+// sinceFinal counts the nights taken after the last file of the Final folders.
+// Without any, it is 0: the whole object is waiting.
+func sinceFinal(places []placeTotal, nights []*keptNight) int {
+	var last time.Time
+	for _, p := range places {
+		dir := filepath.Join(p.Dir, "Final")
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && info.Mode().IsRegular() && !strings.HasPrefix(e.Name(), ".") && info.ModTime().After(last) {
+				last = info.ModTime()
+			}
+		}
+	}
+	if last.IsZero() {
+		return 0
+	}
+	newer := make(map[time.Time]bool)
+	for _, n := range nights {
+		if n.First.After(last) {
+			newer[n.Night] = true
+		}
+	}
+	return len(newer)
 }
 
 // nightExtra is what a night has besides photos.

@@ -77,6 +77,7 @@ func runSession(reader *bufio.Reader, s session, logs *logsFolder) (done bool) {
 // carryOut does what was previewed and accepted. It is the only way to it, from
 // the terminal and from the window. done is false if anything was not moved.
 func carryOut(s session, p plan) (done bool) {
+	defer stayAwake()()
 	if err := createFolders(s); err != nil {
 		showError("Could not create the folders, so nothing was moved: %v", err)
 		return false

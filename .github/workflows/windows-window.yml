@@ -61,7 +61,7 @@ jobs:
         with:
           go-version: '1.27.x'
       - name: The launcher of this commit, with releases that are not real
-        run: go test -run Launcher -v .
+        run: go test -run "Launcher|Eject|Awake" -v .
       - name: Open the last release with the launcher
         shell: pwsh
         run: |

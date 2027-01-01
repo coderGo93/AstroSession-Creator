@@ -230,8 +230,9 @@ function done(r) {
     h('ul', {}, r.Arrived.map(a => h('li', {}, h('div', {className: 'obj'}, check(), h('div', {}, h('div', {className: 'name'}, tidy(a.Title)), a.Total && h('div', {className: 'bits'}, 'You now have ' + a.Total)))))),
     r.Problems?.length && h('div', {className: 'list warn'}, r.Problems.map(p => h('div', {}, p))),
     r.Left > 0 && h('p', {className: 'note'}, `${plural(r.Left, 'light')} ${r.Left == 1 ? 'is' : 'are'} still in the source.`));
-  footer(h('div', {className: 'line'}, h('p', {}, 'You can eject the drive from your computer.'), h('div', {className: 'acts'},
+  footer(h('div', {className: 'line'}, h('p', {}, r.Drives?.length ? 'Ejecting closes this window.' : 'You can eject the drive from your computer.'), h('div', {className: 'acts'},
     h('button', {className: 'act', onclick: () => go('Show', r.Folder).catch(fail)}, 'Open folder'),
+    !r.Left && r.Drives?.length > 0 && h('button', {className: 'act', id: 'eject', onclick: () => go('Eject').catch(fail)}, `Eject ${r.Drives.join(' and ')}`),
     r.Left > 0 && h('button', {className: 'act', onclick: () => go('Quit')}, 'Close'),
     h('button', {className: 'act main', id: 'end', onclick: () => r.Left ? load('Reading your photos…', () => go('Look', 0)) : go('Quit')}, r.Left ? 'See the rest' : 'Close'))));
   main.focus();
@@ -390,6 +391,7 @@ function objectsView(back, again) {
     h('ul', {className: 'kept'}, sorted.map(o => h('li', {}, h('button', {className: 'card', 'data-name': o.Name, onclick: () => objectView(o)},
       h('span', {className: 'thumb'}, o.Pictures?.length || o.Preview?.Picture ? photo(o.Pictures?.[0] || o.Preview.Picture, 96, '') : dipper()),
       h('span', {}, h('b', {}, tidy(o.Name)), h('span', {className: 'bits'}, [...new Set((o.Setups || []).flatMap(s => s.Filters.map(f => f.Name)))].join(', ')),
+        o.New > 0 && h('span', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture`),
         o.NoFlats?.length > 0 && h('span', {className: 'warn'}, `${plural(o.NoFlats.length, 'night')} without all the flats`)),
       h('span', {className: 'time'}, o.Hours, h('small', {}, plural(o.Nights, 'night')), h('small', {}, tidy(o.Last))))))));
   if (back || focused) [...main.querySelectorAll('.card')].find(e => e.dataset.name == (back || focused))?.focus();
@@ -441,17 +443,22 @@ function objectView(o) {
   show(h('button', {className: 'link', id: 'back', onclick: () => objectsView(o.Name)}, 'All your objects'),
     h('div', {className: 'top'}, h('h1', {}, tidy(o.Name)), h('div', {className: 'acts'}, o.Folders.map((f, i) => h('button', {className: 'act', onclick: () => open(f)}, o.Folders.length > 1 ? `Open folder ${i + 1}` : 'Open folder')))),
     h('div', {className: 'sub'}, `${o.Hours} in ${plural(o.Nights, 'night')}. Last: ${tidy(o.Last)}`),
+    o.New > 0 && h('p', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture. It may be time to process it again.`),
     (finals.length || quick) && [frame, progress, tiles],
     !finals.length && h('p', {className: 'bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
-    h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`)),
+    h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`), s.Angle && h('div', {className: 'bits'}, `Camera angle: ${s.Angle}. Repeat it to add more nights.`)),
       (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))])),
     h('section', {}, h('h2', {}, 'Nights'), (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n))),
+      (o.EachNight || []).filter(n => n.Turned).map(n => h('div', {className: 'warn'}, `${tidy(n.When)}: the camera was ${n.Turned}° away from the other nights, so the corners do not match.`)),
+      o.Nights > 1 && h('p', {className: 'bits'}, 'In PixInsight, add Night to the grouping keywords of WBPP, so that each night uses its own flats.'),
+      (o.Mixed || []).map(m => h('div', {className: 'warn'}, `WBPP takes ${m} as the same night. Process them separately.`)),
       (o.EachNight || []).map(n => {
         const photos = h('div', {className: 'photos'});
         return h('details', {className: 'night', ontoggle: e => { if (e.target.open && !photos.childElementCount) nightPhotos(n, photos); }},
           h('summary', {}, h('span', {}, tidy(n.When)), h('span', {className: 'bits'}, n.Filters?.map(f => f.Name).join(', ')), h('span', {}, n.Hours)),
           h('dl', {}, n.Place && [h('dt', {}, 'With'), h('dd', {}, n.Place)],
             n.From && [h('dt', {}, 'From'), h('dd', {}, `${n.From} to ${n.To}`)],
+            n.Angle && [h('dt', {}, 'Camera angle'), h('dd', {}, n.Angle)],
             (n.Filters || []).map(f => [h('dt', {}, f.Name), h('dd', {}, f.How)])),
           photos,
           n.Folder && h('button', {className: 'link', onclick: () => open(n.Folder)}, n.Logs ? `Open folder, with ${plural(n.Logs, 'log')}` : 'Open folder'));

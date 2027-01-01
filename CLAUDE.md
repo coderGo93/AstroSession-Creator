@@ -15,6 +15,8 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `collection.go`: opcion `all`, toda la coleccion con horas y noches sin flats; solo lee
 - `preview.go`, `fitsimage.go`, `photos.go`: imagenes de la coleccion (JPG y PNG de `Final`, FITS a color) y fotos de cada
   noche; solo leen. `walkPhotos` (`scan.go`) lee varios encabezados a la vez sin cambiar el orden
+- `angle.go`: angulo de la camara (uno y su opuesto son iguales); `awake_*.go`: la computadora no se duerme mientras
+  `carryOut` trabaja; `eject*.go`: expulsa los discos despues de cerrar, porque la app corre desde el disco
 - `outlook.go`: vista previa apilada de cada objeto, guardada en la computadora; `stack.go` lee y suma los lights, `align.go`
   los alinea por estrellas y `develop.go` aclara el resultado. Solo leen. `shelf` y `files` (`window.go`): la coleccion no
   espera a la lectura de fotos, pero si a una transferencia

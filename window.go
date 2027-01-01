@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -795,6 +796,7 @@ type Result struct {
 	Left     int // lights that are still in the source
 	Folder   string
 	Problems []string
+	Drives   []string // that can be ejected, as the system names them
 }
 
 // Transfer moves the chosen objects one after another, and stops at the first
@@ -861,6 +863,9 @@ func (d *desk) Transfer(chosen []int) (Result, error) {
 	if len(out.Arrived) > 0 {
 		d.memory.remember(offer{d.sources, d.logs.Path})
 	}
+	for _, drive := range externalDrives(append([]string{d.lib.Root}, d.sources...)) {
+		out.Drives = append(out.Drives, driveName(drive))
+	}
 	d.talk.start("", "")
 	d.use(rescan(d.sources, d.now().Location()))
 	for _, n := range d.nights {
@@ -869,6 +874,15 @@ func (d *desk) Transfer(chosen []int) (Result, error) {
 		}
 	}
 	return out, nil
+}
+
+// Eject ejects the drives of the objects and the photos once the program is
+// closed, which has to be done next.
+func (d *desk) Eject() error {
+	d.StopPreview()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return ejectAfterClosing(externalDrives(append([]string{d.lib.Root}, d.sources...)))
 }
 
 // troubles returns what went wrong, with the details that follow each problem.
@@ -921,6 +935,8 @@ type Kept struct {
 	EachNight         []KeptNight
 	NoFlats           []string
 	Rejected          int
+	New               int      // nights after the last finished picture
+	Mixed             []string // nights that PixInsight would take as the same
 	Folders           []string
 	Pictures          []Picture
 	Preview           *Outlook // nil with too few lights
@@ -929,6 +945,7 @@ type Kept struct {
 // Setup is a program and camera with which an object was photographed.
 type Setup struct {
 	Gear, Guide string
+	Angle       string // of the camera, to repeat it
 	Filters     []Amount
 }
 
@@ -936,6 +953,8 @@ type KeptNight struct {
 	When, Place, Hours, From, To, Folder string
 	Filters                              []Amount
 	Flats, Logs, Rejected                int
+	Angle                                string
+	Turned                               int // degrees from the other nights, if they are many
 }
 
 type Picture struct{ ID, Name, Path string }
@@ -985,11 +1004,17 @@ func (d *desk) Collection() (Collection, error) {
 	}
 	for _, o := range all {
 		k := Kept{Name: o.Name, Seconds: o.hours(), Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats, Rejected: o.Rejected}
+		nights := o.eachNight()
+		angles := mainAngles(nights)
+		k.New, k.Mixed = sinceFinal(o.Places, nights), sameNumber(nights)
 		for _, p := range o.Places {
 			c.Lights += p.Lights
 			setup := Setup{Gear: p.gear()}
 			if guides := mostUsed(p.lights(anyFilter), func(s settings) string { return cameraFolder(s.Guide) }); len(guides) > 0 {
 				setup.Guide = strings.Join(guides, " and ")
+			}
+			if a := angles[p.Place]; a > 0 {
+				setup.Angle = spokenAngle(a)
 			}
 			for _, name := range p.filters() {
 				setup.Filters = append(setup.Filters, Amount{Name: filterName(name), Time: formatHours(p.Time[name]), Fraction: p.Time[name] / longest, How: subs(p.lights(name))})
@@ -1005,8 +1030,14 @@ func (d *desk) Collection() (Collection, error) {
 			}
 		}
 		k.Preview = d.outlook(o, lib.Root, jobs)
-		for _, n := range o.eachNight() {
+		for _, n := range nights {
 			night := KeptNight{When: nightLabel(n.Night), Folder: n.Dir, Flats: n.Flats, Logs: n.Logs, Rejected: n.Discarded}
+			if a := middleAngle(n.all()); a > 0 {
+				night.Angle = spokenAngle(a)
+				if off := turned(a, angles[n.Place]); off >= turnedFrom {
+					night.Turned = int(math.Round(off))
+				}
+			}
 			if len(o.Places) > 1 {
 				night.Place = n.Place
 			}

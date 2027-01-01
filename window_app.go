@@ -75,7 +75,28 @@ func (w *Window) Transfer(chosen []int) (Result, error) {
 		return Result{}, errors.New("a transfer is already running")
 	}
 	defer w.moving.Store(false)
-	return w.desk.Transfer(chosen)
+	r, err := w.desk.Transfer(chosen)
+	if !w.view.IsFocused() {
+		text := "The transfer stopped. Open the window to see why."
+		if err == nil && r.OK {
+			text = "Done. Your photos are in place."
+		}
+		w.view.Flash(true)
+		notify(text)
+	}
+	return r, err
+}
+
+// Eject closes the program and ejects the drives.
+func (w *Window) Eject() error {
+	if w.moving.Load() {
+		return errors.New("wait for the transfer to finish")
+	}
+	if err := w.desk.Eject(); err != nil {
+		return err
+	}
+	w.app.Quit()
+	return nil
 }
 
 // Answer replies to the question on screen.

@@ -239,7 +239,7 @@ func TestSessionsFile(t *testing.T) {
 	}
 	path := filepath.Join(d.root, filepath.FromSlash(ninaDir+"M101 (Pinwheel Galaxy)/PixInsight"), sessionsFile)
 	want := sessionsMark + `
-Calibrate each night with its own flats.
+Calibrate each night with its own flats: in WBPP, add the grouping keyword Night.
 
 NINA/ASI2600MC Pro/M101 (Pinwheel Galaxy)
   2026/Mar/Night_12    Lights    1   Flats    0

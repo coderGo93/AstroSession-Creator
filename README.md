@@ -7,7 +7,7 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **The Night at a Glance**: The window shows when each object was photographed, and transfers all the objects of the night together.
 - **Intelligent Naming**: A built-in catalog of thousands of objects (Messier, NGC, IC, Caldwell, Sharpless, Barnard, LDN, LBN, vdB, Arp, Abell...) knows their other names, so `C32`, `NGC 4631` and `Whale Galaxy` go to the same folder. It works offline, suggests corrections for typos, and asks SIMBAD, NED and VizieR for anything else.
 - **One-Folder Import**: Drag the folder written by N.I.N.A. or ASIAIR. The FITS headers tell lights from flats, and only the night, object and camera of your session are used. Logs are filtered by night too.
-- **Verified Move**: On the same drive files are moved instantly. To another drive they are copied, read back and compared, and only then are the originals removed. Anything that fails stays where it was, and existing files are never replaced.
+- **Verified Move**: On the same drive files are moved instantly. To another drive they are copied, read back and compared, and only then are the originals removed. Anything that fails stays where it was, and existing files are never replaced. The computer does not go to sleep by itself meanwhile (closing the lid still does it).
 - **Stand-Alone**: No Python, no `astroquery` pip modules, nothing to install. The window uses the web engine that macOS and Windows already have (on a Windows without WebView2, it offers to install it).
 - **Preview First**: Shows the folders, files, sizes and warnings before doing anything. Nothing is created or moved until you confirm.
 - **One Launcher for Everything**: Next to an `AstroPhotography` folder, it reads the capture program and camera from the photos and picks the folder. It asks only for what the photos do not say, and points out every new folder before creating it.
@@ -15,6 +15,7 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **Exposure and Flats**: The preview adds up the hours per filter, tonight and in total, and warns about filters without flats.
 - **Your Whole Collection**: The Collection tab shows every object with your finished picture, its hours and nights. Open one to see the equipment, exposures, gain and temperature of each filter, and each night with its rejected lights and missing flats. In the terminal, type `all` when it asks for the photos. It only reads.
 - **Quick Preview**: Open an object and it stacks its lights by itself: it applies the flats, aligns the stars, and improves in front of you. It shows if you have enough light before opening PixInsight, and does not replace it. It uses the filter with most hours, and is kept in your computer.
+- **What to Do Next**: The collection says which objects have new nights since your last file in `Final`, the camera angle to repeat, and the nights taken at another angle, whose corners do not match.
 - **Look at Any Photo**: Open a night to see its lights, rejected lights and flats, in color and stretched, without opening PixInsight. The arrows go to the next one.
 - **What You Have**: It shows how many objects and nights you have when it opens, and the nights of the object you choose.
 - **History**: `AstroSession history.csv`, next to your objects, records where every file came from and where it went.
@@ -32,7 +33,7 @@ First [install the launcher](#recommended-open-with-a-double-click-always-up-to-
 3. Drag the folder written by N.I.N.A. or ASIAIR, or click to choose it. It finds by itself a connected ASIAIR drive, the folder set in the N.I.N.A. of that computer, and the last folder you used.
 4. Answer its questions, if any, such as a name it does not recognize. **Leave it for later** keeps that object in the source.
 5. Check the night: each number on the strip is an object of the list. Uncheck what you do not want to move, and open **Details** to see the destination folders.
-6. Press **Transfer**. Nothing moves before this. Keep both drives connected until it says **Done**.
+6. Press **Transfer**. Nothing moves before this. Keep both drives connected until it says **Done**; it tells you with a sound if you are in another window. **Eject** closes the window and ejects the drives.
 
 If a drive is disconnected halfway, connect it and press **Try again**: it goes on with what is missing.
 
@@ -45,6 +46,7 @@ Run it and follow the questions: photos, object and date. Enter accepts what it 
 - Everything comes from the headers of the photos. **Unknown filter** means that the photo does not say it, as when the ASIAIR had no filter set.
 - N.I.N.A. must save FITS without compression. Photos in XISF, TIFF or compressed FITS stay where they are, with a warning.
 - The originals leave the source: on the same drive they are moved, and to another drive they are removed after the copy is verified. To keep them, make your own copy first.
+- If an object has several nights, add `Night` to the grouping keywords of WBPP, in PixInsight, so that each one uses its own flats. WBPP only reads the number of the folder, so it would mix `Night_21` of two months: the collection warns about it.
 - On macOS, the first time it may ask for permission to use the external drive.
 - Windows cannot read drives formatted for Mac (APFS or HFS+) without extra software. exFAT works on both.
 

@@ -16,6 +16,7 @@ type settings struct {
 	Focal           float64 // mm
 	Exposure        float64 // seconds
 	Gain, Temp      string
+	Angle           float64 // see angle.go
 }
 
 func settingsFrom(header map[string]string) settings {
@@ -27,6 +28,7 @@ func settingsFrom(header map[string]string) settings {
 		Exposure: exposureTime(header),
 		Gain:     wholeNumber(header["GAIN"]),
 		Temp:     wholeNumber(header["SET-TEMP"]),
+		Angle:    angleFrom(header),
 	}
 	if mm, err := strconv.ParseFloat(header["FOCALLEN"], 64); err == nil && mm > 0 {
 		s.Focal = mm

@@ -94,7 +94,7 @@ func writeSessionsFile(folders []objectFolder) (string, error) {
 	}
 
 	var b strings.Builder
-	b.WriteString(sessionsMark + "\nCalibrate each night with its own flats.\n")
+	b.WriteString(sessionsMark + "\nCalibrate each night with its own flats: in WBPP, add the grouping keyword Night.\n")
 	for _, f := range folders {
 		nights, err := countNights(f.Dir)
 		if err != nil {

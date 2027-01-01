@@ -71,6 +71,7 @@ input[type=checkbox] { width: 18px; height: 18px; margin: 4px 0 0; accent-color:
 .time small { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
 .warn { color: var(--warn); overflow-wrap: anywhere; user-select: text; }
 .good { color: var(--ok); }
+.new { color: var(--accent); margin: 4px 0 0; }
 .check { width: 18px; height: 18px; margin: 4px 0 0; fill: none; stroke: var(--ok); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .time .check { margin: 0 4px 0 0; vertical-align: -3px; }
 .note { display: flex; align-items: center; gap: 8px; color: var(--dim); margin: 16px 0 0; }
