@@ -56,12 +56,14 @@ func (w *Window) Read(paths []string) (Review, error)           { return w.desk.
 func (w *Window) Look(night int) (Review, error)                { return w.desk.Look(night) }
 func (w *Window) AskAgain(night int) (Review, error)            { return w.desk.AskAgain(night) }
 func (w *Window) UseLogs(dir string, night int) (Review, error) { return w.desk.UseLogs(dir, night) }
-func (w *Window) Missing(chosen []int) (string, error)          { return w.desk.Missing(chosen) }
-func (w *Window) Collection() (Collection, error)               { return w.desk.Collection() }
-func (w *Window) Photos(night string) ([]Photo, error)          { return w.desk.Photos(night) }
-func (w *Window) Preview(object string) error                   { return w.desk.Preview(object) }
-func (w *Window) StopPreview()                                  { w.desk.StopPreview() }
-func (w *Window) Judge(night string) error                      { return w.desk.Judge(night) }
+func (w *Window) Missing(chosen []int, videos []ChosenVideos) (string, error) {
+	return w.desk.Missing(chosen, videos...)
+}
+func (w *Window) Collection() (Collection, error)      { return w.desk.Collection() }
+func (w *Window) Photos(night string) ([]Photo, error) { return w.desk.Photos(night) }
+func (w *Window) Preview(object string) error          { return w.desk.Preview(object) }
+func (w *Window) StopPreview()                         { w.desk.StopPreview() }
+func (w *Window) Judge(night string) error             { return w.desk.Judge(night) }
 func (w *Window) Note(object string, goal float64, text string) error {
 	return w.desk.Note(object, goal, text)
 }
@@ -69,6 +71,10 @@ func (w *Window) Checkup() (Checkup, error)        { return w.desk.Checkup() }
 func (w *Window) Done(id, day string) error        { return w.desk.Done(id, day) }
 func (w *Window) Ignore(key string, on bool) error { return w.desk.Ignore(key, on) }
 func (w *Window) Copy(text string) bool            { return w.app.Clipboard.SetText(text) }
+func (w *Window) KeepSettings() error              { return w.desk.KeepSettings() }
+func (w *Window) Spare() (Spare, error)            { return w.desk.Spare() }
+func (w *Window) UseSpare(dir string) error        { return w.desk.UseSpare(dir) }
+func (w *Window) StopSpare()                       { w.desk.StopSpare() }
 func (w *Window) StopJudging()                     { w.desk.judging.halt() }
 func (w *Window) Show(path string) error           { return w.desk.Show(path) }
 func (w *Window) Quit()                            { w.app.Quit() }
@@ -79,12 +85,30 @@ func (w *Window) Choose(what, title string) (string, error) {
 	return pickFolder(w, title, w.desk.Near(what))
 }
 
-func (w *Window) Transfer(chosen []int) (Result, error) {
+// CopySpare makes the second copy. Nothing else moves meanwhile.
+func (w *Window) CopySpare() (SpareResult, error) {
+	if !w.moving.CompareAndSwap(false, true) {
+		return SpareResult{}, errors.New("wait for the transfer to finish")
+	}
+	defer w.moving.Store(false)
+	r, err := w.desk.CopySpare(func(s SpareStep) { w.app.Event.Emit("spare", s) })
+	if !w.view.IsFocused() && !r.Stopped {
+		w.view.Flash(true)
+		if err == nil && len(r.Problems) == 0 {
+			notify("The second copy is ready.")
+		} else {
+			notify("The second copy is not complete. Open the window to see why.")
+		}
+	}
+	return r, err
+}
+
+func (w *Window) Transfer(chosen []int, videos []ChosenVideos) (Result, error) {
 	if !w.moving.CompareAndSwap(false, true) {
 		return Result{}, errors.New("a transfer is already running")
 	}
 	defer w.moving.Store(false)
-	r, err := w.desk.Transfer(chosen)
+	r, err := w.desk.Transfer(chosen, videos...)
 	if !w.view.IsFocused() {
 		text := "The transfer stopped. Open the window to see why."
 		if err == nil && r.OK {

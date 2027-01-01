@@ -247,3 +247,9 @@ section:has(> .items:first-child) { margin-top: 20px; }
 .care li { display: grid; grid-template-columns: 18px 1fr auto 80px; gap: 12px; align-items: center; padding: 8px 0; }
 .care b { font-weight: 600; color: var(--text); }
 .care button { text-align: right; }
+.what .field { display: block; max-width: 300px; margin: 6px 0; padding: 7px 10px; }
+.pair { gap: 6px 16px; margin: 20px 0; }
+.pair dt { color: var(--dim); }
+.pair dd { margin: 0; overflow-wrap: anywhere; }
+.nums .act { margin: -6px 0; }
+.film { display: grid; grid-template-columns: 1fr auto; gap: 16px; }

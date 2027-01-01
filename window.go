@@ -34,17 +34,21 @@ type desk struct {
 	known     known // for the checkup; with nightsMu
 	asiair    finder
 	// The collection is looked at while photos are read, so it does not use mu.
-	shelf   atomic.Pointer[library] // where the objects are
-	files   sync.RWMutex            // a transfer changes the library
-	lib     library
-	existed bool // the library was there, so if it is not, its drive is missing
-	sources []string
-	logs    logsFolder
-	found   []capture
-	remarks []string // about the folders that were read
-	nights  []foundNight
-	future  int
-	items   []*item
+	shelf           atomic.Pointer[library] // where the objects are
+	files           sync.RWMutex            // a transfer changes the library
+	lib             library
+	existed         bool // the library was there, so if it is not, its drive is missing
+	sources         []string
+	logs            logsFolder
+	found           []capture
+	remarks         []string // about the folders that were read
+	nights          []foundNight
+	future          int
+	strange         int // videos of programs that are not known
+	items           []*item
+	videos          []videoSet
+	copying         task   // the second copy
+	settingsProblem string // with nightsMu
 }
 
 // gear is a program and a camera.
@@ -109,6 +113,12 @@ func (d *desk) Near(what string) string {
 		if d.lib.Root != "" {
 			beside([]string{d.lib.Root})
 		}
+	case "spare":
+		for _, drive := range spareDrives() {
+			if d.lib.Root != "" && !onSameDrive(drive, d.lib.Root) {
+				places = append(places, drive)
+			}
+		}
 	case "logs":
 		if d.logs.Path != "" {
 			places = append(places, d.logs.Path)
@@ -164,7 +174,7 @@ func (d *desk) keepIn(root string, isLibrary bool) {
 func (d *desk) home() Home { return Home{Root: d.lib.Root, Searched: d.start} }
 
 func (d *desk) offers() []offer {
-	return d.memory.offers(d.asiair.find(drives), findNINA(), d.lib.Root)
+	return d.memory.offers(d.asiair.find(drives), append(findNINA(), findSharpCap()...), d.lib.Root)
 }
 
 // UseLibrary keeps the objects in the library that dir has. Without one, it
@@ -227,6 +237,7 @@ type Review struct {
 	Marks           []Mark
 	Objects         []Object
 	Logs            string
+	Videos          []VideoRow
 	Answered        bool // something was asked, so it can be changed
 }
 
@@ -250,10 +261,20 @@ func (d *desk) Read(paths []string) (Review, error) {
 		}
 		return d.review(0)
 	}
+	var videos *offer // photos come first
 	for _, o := range d.offers() {
-		if d.read(o) == nil && len(d.nights) > 0 {
-			break
+		if d.read(o) != nil {
+			continue
 		}
+		if len(d.nights) > 0 {
+			return d.review(0)
+		}
+		if videos == nil && len(d.videos) > 0 {
+			videos = &o
+		}
+	}
+	if videos != nil {
+		_ = d.read(*videos)
 	}
 	return d.review(0)
 }
@@ -269,6 +290,7 @@ func (d *desk) read(o offer) error {
 		return fmt.Errorf("could not read the library: %w", err)
 	}
 	var found []capture
+	var videos []video
 	var remarks []string
 	ignored, foreign := 0, 0
 	seen := make(map[string]bool)
@@ -291,6 +313,12 @@ func (d *desk) read(o offer) error {
 				found = append(found, c)
 			}
 		}
+		for _, v := range res.Videos {
+			if key := realPath(v.Path); !seen[key] && !isFiledVideo(d.lib, v.Path) {
+				seen[key] = true
+				videos = append(videos, v)
+			}
+		}
 		if n := len(res.Unreadable); n > 0 {
 			remarks = append(remarks, fmt.Sprintf("%s could not be read and will stay where they are, such as %s", plural(n, "FITS file"), res.Unreadable[0]))
 		}
@@ -302,16 +330,17 @@ func (d *desk) read(o offer) error {
 	}
 	if foreign > 0 {
 		remarks = append(remarks, fmt.Sprintf("%s in %s", plural(foreign, "photo"), foreignAdvice))
-	} else if len(found) == 0 && ignored > 0 {
+	} else if len(found)+len(videos) == 0 && ignored > 0 {
 		remarks = append(remarks, fmt.Sprintf("There are no FITS photos there, only %s of other types", plural(ignored, "file")))
 	}
 	d.sources, d.logs, d.remarks = o.Captures, logs, remarks
 	d.talk.forget()
-	d.use(found)
+	d.use(found, videos)
 	return nil
 }
 
-func (d *desk) use(found []capture) {
+func (d *desk) use(found []capture, videos []video) {
+	d.videos, d.strange = groupVideos(videos)
 	d.found, d.items = found, nil
 	d.nights, d.future = nightsWithLights(found, d.now())
 }
@@ -351,6 +380,12 @@ func (d *desk) review(night int) (Review, error) {
 		if o.String() != (offer{Captures: d.sources}).String() {
 			r.Others = append(r.Others, o.String())
 		}
+	}
+	for _, set := range d.videos {
+		r.Videos = append(r.Videos, set.row())
+	}
+	if d.strange > 0 {
+		r.Remarks = append(r.Remarks, fmt.Sprintf("%s stay there: they are not from ASIAIR, SharpCap or FireCapture", plural(d.strange, "video")))
 	}
 	if d.future > 0 {
 		r.Remarks = append(r.Remarks, fmt.Sprintf("%s with a future date. Check the clock of the computer that took them", plural(d.future, "photo")))
@@ -761,22 +796,36 @@ func (d *desk) batch(chosen []int) ([]*item, error) {
 }
 
 // Missing returns the space that the chosen objects lack, or "".
-func (d *desk) Missing(chosen []int) (string, error) {
+func (d *desk) Missing(chosen []int, videos ...ChosenVideos) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	items, err := d.batch(chosen)
+	items, moves, err := d.accepted(chosen, videos)
 	if err != nil {
 		return "", err
 	}
-	return d.missing(items), nil
+	return d.missing(items, moves), nil
 }
 
-func (d *desk) missing(items []*item) string {
+// accepted returns the plans of what was chosen, of objects and of videos.
+func (d *desk) accepted(chosen []int, videos []ChosenVideos) (items []*item, moves []videoMove, err error) {
+	if len(chosen) > 0 || len(videos) == 0 {
+		if items, err = d.batch(chosen); err != nil {
+			return nil, nil, err
+		}
+	}
+	moves, err = d.videoMoves(videos)
+	return items, moves, err
+}
+
+func (d *desk) missing(items []*item, moves []videoMove) string {
 	var jobs []copyJob
 	for _, it := range items {
 		jobs = append(jobs, it.p.Jobs...)
 	}
-	if short := missingSpace(items[0].s, jobs); short > 0 {
+	for _, m := range moves {
+		jobs = append(jobs, m.jobs...)
+	}
+	if short := missingSpace(session{CapturePath: d.lib.Root}, jobs); short > 0 {
 		return formatSize(short)
 	}
 	return ""
@@ -784,8 +833,8 @@ func (d *desk) missing(items []*item) string {
 
 // Step is the progress of a transfer.
 type Step struct {
-	Object   int
-	Fraction float64 // of all the objects
+	Object   int     // the videos follow the objects
+	Fraction float64 // of all of it
 	Text     string
 	Done     bool // this object
 }
@@ -798,7 +847,9 @@ type Result struct {
 	OK       bool
 	Arrived  []Arrived
 	Files    int
-	Left     int // lights that are still in the source
+	Left     int    // lights that are still in the source
+	Videos   int    // and videos
+	Spare    string // the second copy, if its drive is here
 	Folder   string
 	Problems []string
 	Drives   []string // that can be ejected, as the system names them
@@ -806,31 +857,49 @@ type Result struct {
 
 // Transfer moves the chosen objects one after another, and stops at the first
 // one with a problem.
-func (d *desk) Transfer(chosen []int) (Result, error) {
+func (d *desk) Transfer(chosen []int, videos ...ChosenVideos) (Result, error) {
 	d.StopReading()
 	d.files.Lock()
 	defer d.files.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	items, err := d.batch(chosen)
+	items, moves, err := d.accepted(chosen, videos)
 	if err != nil {
 		return Result{}, err
 	}
 	if err := d.connected(); err != nil {
 		return Result{}, err
 	}
-	if short := d.missing(items); short != "" {
+	if short := d.missing(items, moves); short != "" {
 		return Result{}, fmt.Errorf("not enough space: %s are missing on the destination drive. Nothing was moved", short)
 	}
-	d.items = nil // this review is over, whatever happens
-	sizes := make([]int64, len(items))
-	var total, before int64
-	for i, it := range items {
-		for _, j := range it.p.Jobs {
-			sizes[i] += j.Size
-		}
-		total += sizes[i]
+	// Each part is an object of the night, or the videos of one.
+	type part struct {
+		row, files    int
+		size          int64
+		title, folder string
+		run           func() bool
+		total         func() string
 	}
+	var parts []part
+	var total, before int64
+	add := func(p part, jobs []copyJob) {
+		p.files = len(jobs)
+		for _, j := range jobs {
+			p.size += j.Size
+		}
+		total += p.size
+		parts = append(parts, p)
+	}
+	for i, it := range items {
+		add(part{row: chosen[i], title: filepath.Base(it.s.TargetRoot), folder: it.s.CapturePath,
+			run: func() bool { return carryOut(it.s, it.p) }, total: func() string { return totalOf(it.s) }}, it.p.Jobs)
+	}
+	for _, m := range moves {
+		add(part{row: len(d.items) + m.n, title: m.title, folder: m.dir,
+			run: func() bool { return carryVideos(d.lib.Root, m) }, total: func() string { n, _, _, _ := countVideos(m.dir); return plural(n, "video") }}, m.jobs)
+	}
+	d.items = nil // this review is over, whatever happens
 	step := func(s Step) {
 		if d.onStep != nil {
 			d.onStep(s)
@@ -839,19 +908,19 @@ func (d *desk) Transfer(chosen []int) (Result, error) {
 	reading := d.talk.onProgress
 	defer func() { d.talk.onProgress = reading }()
 	out := Result{OK: true}
-	for i, it := range items {
+	for _, p := range parts {
 		d.talk.start("", "")
 		d.talk.onProgress = func(fraction float64, text string) {
 			if text == removingText {
 				fraction = 1
 			}
-			step(Step{chosen[i], (float64(before) + fraction*float64(sizes[i])) / float64(max(total, 1)), text, false})
+			step(Step{p.row, (float64(before) + fraction*float64(p.size)) / float64(max(total, 1)), text, false})
 		}
 		if err := d.connected(); err != nil { // creating its folders would hide that it is gone
 			showError("%v", err)
 			out.OK = false
 		} else {
-			out.OK = carryOut(it.s, it.p)
+			out.OK = p.run()
 			d.existed = d.existed || out.OK
 		}
 		d.talk.onProgress = reading
@@ -859,11 +928,11 @@ func (d *desk) Transfer(chosen []int) (Result, error) {
 		if !out.OK {
 			break
 		}
-		before += sizes[i]
-		out.Files += len(it.p.Jobs)
-		out.Folder = it.s.CapturePath
-		out.Arrived = append(out.Arrived, Arrived{filepath.Base(it.s.TargetRoot), totalOf(it.s)})
-		step(Step{chosen[i], float64(before) / float64(max(total, 1)), "", true})
+		before += p.size
+		out.Files += p.files
+		out.Folder = p.folder
+		out.Arrived = append(out.Arrived, Arrived{p.title, p.total()})
+		step(Step{p.row, float64(before) / float64(max(total, 1)), "", true})
 	}
 	if len(out.Arrived) > 0 {
 		d.memory.remember(offer{d.sources, d.logs.Path})
@@ -877,6 +946,12 @@ func (d *desk) Transfer(chosen []int) (Result, error) {
 		for _, g := range n.Objects {
 			out.Left += g.Count
 		}
+	}
+	for _, set := range d.videos {
+		out.Videos += len(set.videos)
+	}
+	if spare := d.memory.Spare; spare != "" && isFolder(spare) {
+		out.Spare = spare
 	}
 	return out, nil
 }
@@ -981,6 +1056,7 @@ type Collection struct {
 	Problem     string // with the notes
 	Calibration []Reminder
 	Objects     []Kept
+	Videos      []KeptVideos
 }
 
 // Collection reads the whole library and changes nothing.
@@ -1114,9 +1190,11 @@ func (d *desk) Collection() (Collection, error) {
 		c.Objects = append(c.Objects, k)
 	}
 	c.Hours = formatHours(sum)
+	var lastVideo time.Time
+	c.Videos, lastVideo = readKeptVideos(*lib)
 	d.nightsMu.Lock()
 	d.nightJobs = nightJobs
-	d.known = known{lib.Root, c.Calibration, sets, photoFilters(all)}
+	d.known = known{lib.Root, c.Calibration, sets, photoFilters(all), readLastNight(all), lastVideo}
 	d.nightsMu.Unlock()
 	d.outlooks.mu.Lock()
 	d.outlooks.jobs = jobs

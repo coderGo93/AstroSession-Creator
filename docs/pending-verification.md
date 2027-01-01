@@ -20,3 +20,5 @@ Built, but not yet checked in real conditions. Remove each line once it is confi
 - [ ] macOS: closing with the red button during a transfer (only the quit and close commands were tested).
 - [ ] Opening Finder or Explorer with "Open folder".
 - [ ] Checkup on the computer with the real N.I.N.A.: its profiles, its plugins and the darks of PHD2 (the names come from their source code; only made-up files were used).
+- [ ] Videos of a real SharpCap or FireCapture, and the folder where SharpCap saves them (the SER header was checked against the code of Siril and SER Player, and the ASIAIR files against real ones).
+- [ ] Second copy between two real drives, and the copy of the profiles while N.I.N.A. is open.

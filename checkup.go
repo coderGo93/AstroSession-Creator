@@ -25,6 +25,7 @@ type Check struct {
 	Where, Why string
 	Copy       string   // what to paste in its place
 	In         []string // the profiles, if it is not in all of them
+	Open       string   // the page that solves it
 }
 
 // Care is something that only the user knows when it was done.
@@ -32,7 +33,8 @@ type Care struct {
 	ID, Title, When string
 	Last            string // date, or "" if it is not known
 	Ago             string
-	Seen            bool // the date was found, not written by the user
+	From            string // who knows the date, if it is not the user
+	Open            string // the page to do it
 }
 
 // Checkup is all of it, the most important first.
@@ -52,8 +54,11 @@ var cares = []Care{
 	{ID: "calibration", Title: "PHD2 calibration", When: "After turning the guide camera, or adding or removing the reducer."},
 	{ID: "guidedarks", Title: "PHD2 darks", When: "After changing the guide camera, its binning or its gain."},
 	{ID: "desiccant", Title: "Camera desiccant", When: "When it fogs or frosts inside. ZWO explains how to dry it."},
-	{ID: "backup", Title: "Copy of the N.I.N.A. settings", When: `Before updating N.I.N.A. or its plugins. Close it and copy the folder %localappdata%\NINA.`},
+	{ID: copiedKey, Title: "Second copy of your photos", When: "After each session, on another drive.", Open: copiedKey},
+	{ID: settingsKey, Title: "Copy of the N.I.N.A. settings", When: "By itself, when they change. It is next to your photos, in " + settingsFolder + "."},
 }
+
+const settingsKey = "settings"
 
 // doneChecks is what is written.
 type doneChecks struct {
@@ -67,6 +72,8 @@ type known struct {
 	reminders []Reminder
 	sets      map[calibrationSet]time.Time
 	filters   []string // as the photos name them
+	last      lastNight
+	lastVideo time.Time
 }
 
 func readChecks(root string) (doneChecks, error) {
@@ -91,12 +98,12 @@ func readChecks(root string) (doneChecks, error) {
 func (d *desk) Checkup() (Checkup, error) {
 	lib := d.shelf.Load()
 	d.nightsMu.Lock()
-	k := d.known
+	k, settingsProblem := d.known, d.settingsProblem
 	d.nightsMu.Unlock()
 	if lib == nil || k.root != lib.Root {
 		return Checkup{}, errors.New("your collection was not read yet")
 	}
-	var c Checkup
+	c := Checkup{Problem: settingsProblem}
 	done, err := readChecks(lib.Root)
 	if err != nil {
 		c.Problem = err.Error()
@@ -104,6 +111,7 @@ func (d *desk) Checkup() (Checkup, error) {
 	for _, r := range k.reminders {
 		c.Fix = append(c.Fix, Check{Key: r.Key, Title: r.Title, Now: r.Now, Why: r.Text})
 	}
+	reviewDrive(&c, k, done.Done[copiedKey], d.now())
 	if data := ninaData(); data != "" {
 		c.NINA = true
 		reviewNINA(&c, data, k, d.now())
@@ -122,9 +130,19 @@ func (d *desk) Checkup() (Checkup, error) {
 	today := d.now()
 	for _, care := range cares {
 		care.Last = done.Done[care.ID]
-		if care.ID == "guidedarks" {
+		switch care.ID {
+		case "guidedarks":
 			if made := guideDarks(); made.Format(time.DateOnly) > care.Last && !made.IsZero() {
-				care.Last, care.Seen = made.Format(time.DateOnly), true
+				care.Last, care.From = made.Format(time.DateOnly), "Read from PHD2"
+			}
+		case copiedKey:
+			care.From = "Noted by itself"
+		case settingsKey:
+			care.Last, care.From = "", "Made by itself"
+			if _, made := lastProfiles(lib.Root, today.Location()); !made.IsZero() {
+				care.Last = made.Format(time.DateOnly)
+			} else if !c.NINA {
+				continue
 			}
 		}
 		if day, err := time.ParseInLocation(time.DateOnly, care.Last, today.Location()); err == nil {
@@ -168,7 +186,7 @@ func guideDarks() (last time.Time) {
 
 // Done saves when something was done, as 2026-12-31, or "" to forget it.
 func (d *desk) Done(id, day string) error {
-	if !slices.ContainsFunc(cares, func(c Care) bool { return c.ID == id }) {
+	if id == copiedKey || id == settingsKey || !slices.ContainsFunc(cares, func(c Care) bool { return c.ID == id }) {
 		return errors.New("that is not in the list")
 	}
 	if day != "" {

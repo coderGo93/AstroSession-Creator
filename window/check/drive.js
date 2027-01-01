@@ -30,6 +30,13 @@
     await log($('main').innerText); await wait(1500);
     document.querySelectorAll('.fold').forEach(d => { d.open = true; }); document.querySelector('#care-collimation button').click();
     await until(() => $('care-collimation').innerText.includes('Today'), 'noted in the checkup'); await wait(700);
+    document.querySelector('#care-copy button').click(); await until(() => $('choose'), 'the second copy asks for a folder'); await wait(700);
+    $('choose').click(); // another drive on GitHub; the same one in most computers
+    await until(() => $('copy') || $('main').innerText.includes('same drive'), 'a folder was chosen');
+    if ($('copy')) {
+      await log($('main').innerText); await wait(700); $('copy').click();
+      await until(() => $('end') && $('main').innerText.includes('ready'), 'the second copy is ready'); await wait(700);
+    } else await log('ok: the same drive is refused');
     await log('FINISHED');
   } finally { await go('Quit'); }
 })();

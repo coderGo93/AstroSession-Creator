@@ -101,7 +101,7 @@ func run(reader *bufio.Reader, start string, now time.Time, memoryFile string) e
 		}
 		remembered.remember(offer{absolute(sources), logs.Path})
 
-		if captures = rescan(sources, now.Location()); !askAnother(reader, captures, now) {
+		if captures, _ = rescan(sources, now.Location()); !askAnother(reader, captures, now) {
 			offerToOpen(reader, folder)
 			return nil
 		}

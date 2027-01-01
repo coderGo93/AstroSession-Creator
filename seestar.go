@@ -91,7 +91,7 @@ func readSeestar(p place, loc *time.Location, progress func(), unreadable func()
 			}
 			how := settingsFrom(header)
 			how.Mount = "" // the name of that unit
-			o.total.Shots = append(o.total.Shots, shot{path, night, taken, false, header["FILTER"], how})
+			o.total.Shots = append(o.total.Shots, shot{path, night, taken, false, header["FILTER"], how, 0})
 			o.total.Lights++
 			o.total.Time[header["FILTER"]] += how.Exposure
 		})

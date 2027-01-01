@@ -24,6 +24,7 @@ func (o offer) String() string { return strings.Join(o.Captures, " + ") }
 type memory struct {
 	Recent  []offer `json:"recent"`
 	Library string  `json:"library,omitempty"` // last one used by the window
+	Spare   string  `json:"spare,omitempty"`   // folder of the second copy
 	path    string
 }
 

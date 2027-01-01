@@ -36,7 +36,7 @@ const payload = e => e.data;
 const tidy = s => s.replace(/Night_\d+ (\w+ \d+), (\d+ to \d+)/g, '$2 $1').replaceAll('_', ' ');
 
 // view is what is on screen: library, transfer, collection or checkup.
-let view = '', home = {}, review = null, off = new Set();
+let view = '', home = {}, review = null, off = new Set(), offVideos = new Set();
 // reading is what the program does for the transfer, also while the collection is
 // on screen. Only moving files blocks the rest.
 let reading = null, moving = false, kept = null;
@@ -106,7 +106,7 @@ async function load(text, job, behind) {
   try {
     const r = await task(text, job, behind);
     if (!r) return;
-    review = r; off.clear();
+    review = r; off.clear(); offVideos.clear();
   } catch (e) { trouble = e; }
   if (view == 'transfer') transferView();
 }
@@ -156,12 +156,13 @@ function transferView() {
   if (!review) footer(h('div', {className: 'line'}, h('p', {}, 'Nothing was moved.'), h('button', {className: 'act main', id: 'retry', onclick: start}, 'Try again')));
 }
 function reviewView() {
-  if (!review?.Objects?.length) {
+  if (!review?.Objects?.length && !review?.Videos?.length) {
     footer();
     return show(h('h1', {className: 'sr'}, 'Transfer'), remarks(), review?.Others?.length ? h('div', {className: 'sub'}, 'Used before:', places()) : null,
       h('button', {className: 'empty' + (review?.Remarks?.length || review?.Others?.length ? ' half' : ''), id: 'choose', onclick: choosePhotos}, dipper(), h('b', {}, 'Drag your photos folder here, or click'), h('span', {}, 'The one written by N.I.N.A. or ASIAIR. Nothing moves until you confirm.')));
   }
-  const rows = review.Objects.map((o, i) => h('li', lights(i), h('div', {className: 'obj'},
+  const objects = review.Objects || [], videos = review.Videos || [];
+  const rows = objects.map((o, i) => h('li', lights(i), h('div', {className: 'obj'},
     h('input', {type: 'checkbox', id: 'o' + i, checked: !o.Left && !off.has(i), disabled: o.Left, onchange: e => { e.target.checked ? off.delete(i) : off.add(i); ready(); }}),
     h('label', {className: 'what', htmlFor: 'o' + i}, h('span', {className: 'name'}, h('span', {className: 'num ' + color(i)}, String(i + 1)), tidy(o.Title)),
       o.Gear && h('div', {className: 'bits'}, o.Gear),
@@ -169,31 +170,43 @@ function reviewView() {
       (o.Warnings || []).map(w => h('div', {className: 'warn'}, w.replace('NO FLATS for:', 'No flats for'))),
       h('div', {className: 'bits'}, o.Left ? 'Left for later. It stays in the source' : o.Before ? `You already have ${o.Before}` : 'First time you capture it')),
     h('div', {className: 'time', id: 's' + i}, o.Left ? '' : [o.Hours, h('small', {}, plural(o.Lights, 'light'))]))));
-  const nights = review.Nights.length > 1 && h('select', {'aria-label': 'Night', id: 'nights', onchange: e => load('Reading that night…', () => go('Look', +e.target.value))},
+  // What the videos do not say is written here. The rest needs nothing.
+  const field = (i, what, value, label) => h('input', {className: 'field', id: `v${what}${i}`, value, placeholder: label, 'aria-label': label, oninput: ready});
+  const films = videos.map((v, i) => h('li', {}, h('div', {className: 'obj'},
+    h('input', {type: 'checkbox', id: 'v' + i, checked: !offVideos.has(i), onchange: e => { e.target.checked ? offVideos.delete(i) : offVideos.add(i); ready(); }}),
+    h('div', {className: 'what'}, h('label', {className: 'name', htmlFor: 'v' + i}, v.Sure ? tidy(v.Object) : 'What is in these videos?'),
+      !v.Sure && field(i, 'Object', '', 'Jupiter, Moon…'), !v.Camera && field(i, 'Camera', '', 'Camera, such as ASI585MC Pro'),
+      h('div', {className: 'bits'}, [v.When, v.Program, v.Camera, !v.Sure && v.Object && `folder ${v.Object}`].filter(x => x).join(', '))),
+    h('div', {className: 'time', id: 's' + (objects.length + i)}, plural(v.Count, 'video'), h('small', {}, v.Size)))));
+  const nights = review.Nights?.length > 1 && h('select', {'aria-label': 'Night', id: 'nights', onchange: e => load('Reading that night…', () => go('Look', +e.target.value))},
     review.Nights.map((n, i) => h('option', {value: i, selected: i == review.Current}, n)));
-  const shared = Math.max(...review.Objects.map(o => o.Flats + o.Logs));
+  const shared = Math.max(0, ...objects.map(o => o.Flats + o.Logs));
   const places2 = places();
-  show(h('div', {className: 'top'}, h('h1', {}, 'Night of ' + review.Night), h('button', {className: 'zone', id: 'other', onclick: choosePhotos}, h('b', {}, 'Use another folder'), h('span', {}, 'Drag it here or click'))),
-    h('div', {className: 'sub'}, `${review.Size} to transfer`, nights, places2),
+  show(h('div', {className: 'top'}, h('h1', {}, objects.length ? 'Night of ' + review.Night : 'Videos to transfer'), h('button', {className: 'zone', id: 'other', onclick: choosePhotos}, h('b', {}, 'Use another folder'), h('span', {}, 'Drag it here or click'))),
+    (objects.length > 0 || places2) && h('div', {className: 'sub'}, objects.length > 0 && `${review.Size} to transfer`, nights, places2),
     remarks(), strip(), h('ul', {}, rows),
+    films.length > 0 && [objects.length > 0 && h('h2', {}, 'Videos'), h('ul', {}, films)],
     shared > 0 && h('p', {className: 'note', ...lights(-1)}, h('span', {className: 'key flat'}), `${plural(shared, 'flat and log file')} ${shared == 1 ? 'is' : 'are'} copied with each object that uses ${shared == 1 ? 'it' : 'them'}.`),
     review.Answered && h('button', {className: 'link lead', id: 'again', onclick: () => load('Reading your photos…', () => go('AskAgain', review.Current))}, 'Change my answers'),
     h('details', {}, h('summary', {}, 'Details'), h('p', {}, 'From: ' + review.Sources.join(' + ')),
       h('p', {}, 'Logs: ' + (review.Logs || 'none found'), ' ', h('button', {className: 'link', onclick: chooseLogs}, 'Choose the logs folder')),
-      review.Objects.filter(o => !o.Left).map((o, i) => [h('p', {}, `${o.Title}, to: ${o.To}`), (o.Notes || []).map(n => h('p', {}, n))])));
+      objects.filter(o => !o.Left).map((o, i) => [h('p', {}, `${o.Title}, to: ${o.To}`), (o.Notes || []).map(n => h('p', {}, n))])));
   ready();
 }
-const chosen = () => review.Objects.map((o, i) => i).filter(i => !off.has(i) && !review.Objects[i].Left);
+const chosenVideos = () => (review.Videos || []).map((v, i) => ({N: i, Object: $('vObject' + i)?.value.trim() ?? v.Object, Camera: $('vCamera' + i)?.value.trim() ?? v.Camera})).filter(v => !offVideos.has(v.N));
+const chosen = () => (review.Objects || []).map((o, i) => i).filter(i => !off.has(i) && !review.Objects[i].Left);
 
 let asking = 0;
 async function ready() {
-  const ids = chosen(), turn = ++asking;
-  const button = h('button', {className: 'act main', id: 'run', disabled: true, onclick: run}, ids.length ? `Transfer ${plural(ids.length, 'object')}` : 'Choose an object');
+  const ids = chosen(), films = chosenVideos(), turn = ++asking, blank = films.some(v => !v.Object || !v.Camera);
+  const count = films.reduce((n, v) => n + review.Videos[v.N].Count, 0), what = [ids.length && plural(ids.length, 'object'), count && plural(count, 'video')].filter(x => x).join(' and ');
+  const button = h('button', {className: 'act main', id: 'run', disabled: true, onclick: run}, what ? `Transfer ${what}` : 'Choose what to transfer');
   const note = h('p', {}, 'Each original is removed only after its copy is checked.');
   footer(h('div', {className: 'line'}, note, button));
-  if (!ids.length) return;
+  if (!what) return;
+  if (blank) { note.textContent = 'Write what is in the videos, or uncheck them.'; return; }
   try {
-    const missing = await go('Missing', ids);
+    const missing = await go('Missing', ids, films);
     if (turn != asking) return;
     if (missing) { note.className = 'warn'; note.textContent = `Not enough space: ${missing} are missing on the destination drive.`; } else button.disabled = false;
   } catch (e) { if (turn == asking) fail(e); }
@@ -201,40 +214,44 @@ async function ready() {
 
 // ---- Moving
 
+let running = [];
 async function run() {
   if (moving || reading) return;
-  const ids = chosen();
+  const ids = chosen(), films = chosenVideos(), titles = [...(review.Objects || []).map(o => o.Title), ...(review.Videos || []).map((v, i) => $('vObject' + i)?.value.trim() || v.Object)];
+  running = titles;
   setMoving(true);
   main.querySelectorAll('input,select,button').forEach(e => { e.disabled = true; });
-  ids.forEach(i => $('s' + i).replaceChildren('Waiting'));
+  [...ids, ...films.map(v => (review.Objects || []).length + v.N)].forEach(i => $('s' + i).replaceChildren('Waiting'));
   footer(h('div', {className: 'prog', role: 'progressbar', 'aria-label': 'Transfer', 'aria-valuemin': 0, 'aria-valuemax': 100, id: 'bar'}, h('i')),
     h('div', {className: 'nums'}, h('span', {id: 'now'}, 'Starting'), h('span', {id: 'left', className: 'bits'}, 'Keep the drive connected')));
   say('Transfer started');
-  try { const r = await go('Transfer', ids); setMoving(false); r.OK ? done(r) : stopped(r.Problems || [], r.Left); } catch (e) { setMoving(false); stopped([String(e?.message ?? e)], null); }
+  try { const r = await go('Transfer', ids, films); setMoving(false); r.OK ? done(r) : stopped(r.Problems || [], r.Left); } catch (e) { setMoving(false); stopped([String(e?.message ?? e)], null); }
 }
 Events.On('step', e => {
   const s = payload(e), bar = $('bar'), cell = $('s' + s.Object);
   if (!bar) return;
   bar.firstChild.style.transform = `scaleX(${s.Fraction})`; bar.setAttribute('aria-valuenow', Math.round(s.Fraction * 100));
   $('now').textContent = `${Math.round(s.Fraction * 100)}%`;
-  if (s.Text) $('left').textContent = `${tidy(review.Objects[s.Object].Title)}: ${s.Text}`;
+  if (s.Text) $('left').textContent = `${tidy(running[s.Object])}: ${s.Text}`;
   if (s.Done) { cell.replaceChildren(check(), 'Done'); cell.classList.add('good'); } else cell.textContent = 'Moving';
 });
 Events.On('reading', e => { if (reading) reading.count = payload(e); const line = $('reading'); if (line && reading) line.textContent = payload(e); });
 Events.On('busy', () => { const text = 'The window can close when this finishes'; if ($('now')) $('now').textContent = text; say(text); });
 
 function done(r) {
+  const left = r.Left + r.Videos;
   say('Transfer finished');
   review = kept = null;
-  show(h('h1', {}, 'Done. Your photos are in place'), h('div', {className: 'sub'}, `${plural(r.Files, 'file')} in ${plural(r.Arrived.length, 'object')}`),
+  show(h('h1', {}, 'Done. All is in place'), h('div', {className: 'sub'}, plural(r.Files, 'file')),
     h('ul', {}, r.Arrived.map(a => h('li', {}, h('div', {className: 'obj'}, check(), h('div', {}, h('div', {className: 'name'}, tidy(a.Title)), a.Total && h('div', {className: 'bits'}, 'You now have ' + a.Total)))))),
     r.Problems?.length && h('div', {className: 'list warn'}, r.Problems.map(p => h('div', {}, p))),
-    r.Left > 0 && h('p', {className: 'note'}, `${plural(r.Left, 'light')} ${r.Left == 1 ? 'is' : 'are'} still in the source.`));
+    left > 0 && h('p', {className: 'note'}, `${[r.Left && plural(r.Left, 'light'), r.Videos && plural(r.Videos, 'video')].filter(x => x).join(' and ')} ${left == 1 ? 'is' : 'are'} still in the source.`));
   footer(h('div', {className: 'line'}, h('p', {}, r.Drives?.length ? 'Ejecting closes this window.' : 'You can eject the drive from your computer.'), h('div', {className: 'acts'},
     h('button', {className: 'act', onclick: () => go('Show', r.Folder).catch(fail)}, 'Open folder'),
-    !r.Left && r.Drives?.length > 0 && h('button', {className: 'act', id: 'eject', onclick: () => go('Eject').catch(fail)}, `Eject ${r.Drives.join(' and ')}`),
-    r.Left > 0 && h('button', {className: 'act', onclick: () => go('Quit')}, 'Close'),
-    h('button', {className: 'act main', id: 'end', onclick: () => r.Left ? load('Reading your photos…', () => go('Look', 0)) : go('Quit')}, r.Left ? 'See the rest' : 'Close'))));
+    r.Spare && h('button', {className: 'act', id: 'spare', onclick: spareView}, 'Make the second copy'),
+    !left && r.Drives?.length > 0 && h('button', {className: 'act', id: 'eject', onclick: () => go('Eject').catch(fail)}, `Eject ${r.Drives.join(' and ')}`),
+    left > 0 && h('button', {className: 'act', onclick: () => go('Quit')}, 'Close'),
+    h('button', {className: 'act main', id: 'end', onclick: () => left ? load('Reading your photos…', () => go('Look', 0)) : go('Quit')}, left ? 'See the rest' : 'Close'))));
   main.focus();
 }
 const isPath = s => /^(\/|[A-Za-z]:|\\\\)/.test(s);
@@ -432,7 +449,10 @@ function objectsView(back, again) {
   const scroll = again ? main.scrollTop : 0, focused = again && document.activeElement?.dataset?.name;
   view = 'collection'; opened = null; current('C'); footer();
   const c = kept;
-  if (!c.Objects?.length) return show(h('h1', {}, 'Nothing here yet'), h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'));
+  const films = c.Videos?.length > 0 && [h('h2', {}, 'Videos'), h('ul', {}, c.Videos.map(v => h('li', {}, h('div', {className: 'film'}, h('div', {}, h('div', {className: 'name'}, tidy(v.Name)), h('div', {className: 'bits'}, v.With),
+    h('button', {className: 'link', 'aria-label': `Open the folder of ${v.Name}`, onclick: () => go('Show', v.Folder).catch(fail)}, 'Open folder')),
+    h('div', {className: 'time'}, plural(v.Count, 'video'), h('small', {}, `${plural(v.Days, 'night')}, ${v.Size}`))))))];
+  if (!c.Objects?.length) return show(h('h1', {}, films ? 'Your collection' : 'Nothing here yet'), !films && h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'), films);
   // The same object with several equipments is once, with all its hours.
   const all = [...new Set(c.Objects.flatMap(o => o.Setups.map(s => s.With)))].sort();
   if (!all.includes(only)) only = '';
@@ -453,7 +473,7 @@ function objectsView(back, again) {
         all.length > 1 && h('span', {className: 'bits'}, 'With ' + s.Setups.map(x => x.With).join(' and ')),
         o.New > 0 && h('span', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture`),
         o.NoFlats?.length > 0 && h('span', {className: 'warn'}, `${plural(o.NoFlats.length, 'night')} without all the flats`)),
-      h('span', {className: 'time'}, s.Hours, h('small', {}, !only && o.Goal > 0 && `of ${o.Goal}h, `, plural(s.Nights, 'night')), h('small', {}, tidy(o.Last))))))));
+      h('span', {className: 'time'}, s.Hours, h('small', {}, !only && o.Goal > 0 && `of ${o.Goal}h, `, plural(s.Nights, 'night')), h('small', {}, tidy(o.Last))))))), !only && films);
   if (back || focused) [...main.querySelectorAll('.card')].find(e => e.dataset.name == (back || focused))?.focus();
   if (again) main.scrollTop = scroll;
 }
@@ -557,9 +577,9 @@ function objectView(o) {
 
 // ---- The checkup: what to look at before the next night
 
-let checkup = null, checkupTrouble = null;
+let checkup = null, checkupTrouble = null, settingsKept = false;
 async function recheck() {
-  try { checkup = await go('Checkup'); checkupTrouble = null; } catch (e) { checkupTrouble = e; }
+  try { if (!settingsKept) { settingsKept = true; await go('KeepSettings'); } checkup = await go('Checkup'); checkupTrouble = null; } catch (e) { checkupTrouble = e; }
   const due = checkup?.Fix?.length || 0;
   $('due').hidden = !due; $('due').textContent = due; $('due').setAttribute('aria-label', `, ${due} to look at`);
 }
@@ -587,19 +607,19 @@ function drawCheckup() {
     const copy = k.Copy && h('button', {className: 'link', onclick: async () => { copy.textContent = await go('Copy', k.Copy) ? 'Copied' : 'It could not be copied'; }}, `Copy ${k.Copy}`);
     return row(kind, k.Key, k.Title, k.Want ? [k.Now, h('i', {'aria-label': 'to'}, ' → '), h('b', {}, k.Want)] : k.Now, h('p', {}, k.Why), k.Where && where(k.Where),
       k.In?.length > 0 && h('p', {className: 'bits'}, `Only in ${k.In.join(', ')}`),
-      h('div', {className: 'acts'}, copy, h('button', {className: 'link', onclick: () => change(() => go('Ignore', k.Key, !hidden), 'summary')}, hidden ? 'Show it again' : 'Do not show it again')));
+      h('div', {className: 'acts'}, k.Open && h('button', {className: 'link', onclick: spareView}, 'Make the copy'), copy, h('button', {className: 'link', onclick: () => change(() => go('Ignore', k.Key, !hidden), 'summary')}, hidden ? 'Show it again' : 'Do not show it again')));
   };
   const group = (title, rows) => rows.length > 0 && h('section', {}, title && h('h2', {}, title), h('div', {className: 'items'}, rows));
   const folded = (key, title, ...rows) => h('details', {className: 'fold', 'data-key': key, open: open.has(key)}, h('summary', {}, title), rows);
   const now = new Date(), today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
-  const fix = c.Fix || [], better = c.Better || [], mine = c.Installed || [], odd = mine.filter(p => p.Note).length, undated = c.Care.filter(k => !k.Last).length;
+  const fix = c.Fix || [], better = c.Better || [], mine = c.Installed || [], odd = mine.filter(p => p.Note).length, undated = c.Care.filter(k => !k.Last && !k.From).length;
   show(h('h1', {}, fix.length ? `${plural(fix.length, 'thing')} to look at` : 'All is in order'),
     h('div', {className: 'sub'}, c.NINA ? `N.I.N.A.: ${plural((c.Profiles || []).length, 'profile')}, ${plural(mine.length, 'plugin')}` : 'N.I.N.A. is not on this computer. Open this where it is, and its settings are checked too.'),
     c.Problem && h('p', {className: 'warn'}, c.Problem),
     group('', fix.map(one('fix'))), group('Could be better', better.map(one('tip'))),
     folded('care', 'Care of your equipment' + (undated ? `, ${undated} without a date` : ''), h('ul', {className: 'care'}, c.Care.map(k => h('li', {id: 'care-' + k.ID}, mark(k.Last ? 'ok' : 'tip'),
-      h('div', {}, h('b', {}, k.Title), h('div', {className: 'bits'}, k.When)), h('span', {className: 'value'}, k.Ago || 'No date yet', k.Seen && h('div', {}, 'Read from PHD2')),
-      k.Ago == 'Today' && !k.Seen ? h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, ''), `#care-${k.ID} button`)}, 'Undo') : h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, today), `#care-${k.ID} button`)}, 'Done today'))))),
+      h('div', {}, h('b', {}, k.Title), h('div', {className: 'bits'}, k.When)), h('span', {className: 'value'}, k.Ago || (k.From ? 'Not yet' : 'No date yet'), k.From && k.Last && h('div', {}, k.From)),
+      k.Open ? h('button', {className: 'link', onclick: spareView}, 'Make it') : k.ID == 'settings' ? h('span') : k.Ago == 'Today' && !k.From ? h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, ''), `#care-${k.ID} button`)}, 'Undo') : h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, today), `#care-${k.ID} button`)}, 'Done today'))))),
     mine.length > 0 && folded('mine', `Your plugins (${mine.length})` + (odd ? `, ${odd} to look at` : ''), h('div', {className: 'items'}, [...mine].sort((a, b) => !a.Note - !b.Note).map(p =>
       row(p.Note ? 'tip' : 'ok', 'plugin ' + p.Name, p.Name, p.Note, h('p', {}, p.What || 'N.I.N.A. did not publish it, so nothing is known of it.'), p.Updated && h('p', {className: 'bits'}, `Last version: ${p.Updated}`))))),
     c.Plugins?.length > 0 && folded('others', `Plugins that could help (${c.Plugins.length})`, h('dl', {className: 'more'}, c.Plugins.map(p => [h('dt', {}, p.Title), h('dd', {className: 'bits'}, p.Why)])), where('Plugins › Available')),
@@ -609,6 +629,52 @@ function drawCheckup() {
   if (on) [...main.querySelectorAll('details')].find(d => d.dataset.key == on)?.querySelector('summary').focus({preventScroll: true});
 }
 
+// ---- The second copy, on another drive
+
+async function spareView() {
+  view = 'spare'; opened = null; current('K'); footer();
+  const title = h('h1', {}, 'Second copy of your photos');
+  show(title, loadingBar(), h('div', {className: 'sub'}, 'Comparing with the other drive…')); main.setAttribute('aria-busy', 'true');
+  let s;
+  try { s = await go('Spare'); } catch (e) { if (view == 'spare') { show(title); fail(e); } return; }
+  if (view != 'spare') return;
+  const choose = async () => { try { const dir = await go('Choose', 'spare', 'Folder on another drive'); if (dir) { await go('UseSpare', dir); spareView(); } } catch (e) { fail(e); } };
+  if (!s.Folder) {
+    return show(title, h('div', {className: 'sub'}, s.Ago ? `Last made: ${s.Ago.toLowerCase()}. Connect its drive, or choose another.` : 'If this drive fails, the other one still has everything.'),
+      h('button', {className: 'empty half', id: 'choose', onclick: choose}, dipper(), h('b', {}, 'Choose a folder on another drive'), h('span', {}, 'Nothing is copied until you confirm.')));
+  }
+  show(title, h('div', {className: 'sub'}, s.Files ? `${plural(s.Files, 'file')} to copy, ${s.Size}` : 'It has everything'),
+    h('dl', {className: 'pair'}, h('dt', {}, 'From'), h('dd', {}, s.From), h('dt', {}, 'To'), h('dd', {}, s.Folder)),
+    h('p', {className: 'bits'}, 'Photos, videos, bias, darks, finished pictures and notes. Nothing is deleted or replaced on either drive.'),
+    h('button', {className: 'link lead', onclick: choose}, 'Choose another folder'));
+  const button = h('button', {className: 'act main', id: 'copy', disabled: !!s.Missing, onclick: () => s.Files ? copySpare() : checkupView()}, s.Files ? `Copy ${s.Size}` : 'Done');
+  footer(h('div', {className: 'line'}, h('p', {className: s.Missing ? 'warn' : ''}, s.Missing ? `Not enough space: ${s.Missing} are missing on that drive.` : s.Files ? 'Each copy is read back and compared.' : ''), button));
+}
+async function copySpare() {
+  if (moving) return;
+  setMoving(true);
+  main.querySelectorAll('button').forEach(e => { e.disabled = true; });
+  const stop = h('button', {className: 'act', id: 'stop', onclick: () => { stop.disabled = true; stop.textContent = 'Stopping after this file'; go('StopSpare'); }}, 'Stop');
+  footer(h('div', {className: 'prog', role: 'progressbar', 'aria-label': 'Copy', 'aria-valuemin': 0, 'aria-valuemax': 100, id: 'bar'}, h('i')),
+    h('div', {className: 'nums'}, h('span', {id: 'now'}, 'Starting'), h('span', {id: 'left', className: 'bits'}, 'Keep both drives connected'), stop));
+  say('Copy started');
+  let r, trouble;
+  try { r = await go('CopySpare'); } catch (e) { trouble = e; }
+  setMoving(false); footer();
+  const problems = trouble ? [String(trouble?.message ?? trouble)] : r.Problems || [], ok = !problems.length && !r?.Stopped;
+  const title = ok ? 'The second copy is ready' : r?.Stopped ? 'Stopped. What was copied stays' : 'The second copy is not complete';
+  say(title);
+  show(h('h1', {}, title), r && h('div', {className: 'sub'}, `${plural(r.Files, 'file')} copied`), problems.length > 0 && h('div', {className: 'list warn', id: 'problems'}, problems.map(p => h('div', {}, p))));
+  footer(h('div', {className: 'line'}, h('p', {}, ok ? '' : 'Copying again goes on with what is missing.'), h('button', {className: 'act main', id: 'end', onclick: ok ? checkupView : spareView}, ok ? 'Done' : 'Try again')));
+  main.focus();
+}
+Events.On('spare', e => {
+  const s = payload(e), bar = $('bar');
+  if (!bar) return;
+  bar.firstChild.style.transform = `scaleX(${s.Fraction})`; bar.setAttribute('aria-valuenow', Math.round(s.Fraction * 100));
+  $('now').textContent = `${Math.round(s.Fraction * 100)}%`; $('left').textContent = s.Text;
+});
+
 function current(tab) { for (const t of 'TCK') $('tab' + t).setAttribute('aria-current', t == tab ? 'page' : 'false'); }
 $('tabT').onclick = () => { if (!moving && view != 'library') transferView(); };
 $('tabC').onclick = () => { if (!moving && view != 'library') collectionView(); };
@@ -617,6 +683,7 @@ $('root').onclick = () => { if (!moving) libraryView(); };
 Events.On('dropped', e => {
   const paths = payload(e);
   if (moving || !paths?.length) return;
+  if (view == 'spare') return go('UseSpare', paths[0]).then(spareView, fail);
   view == 'library' ? library(paths[0], false) : read(paths);
 });
 // goBack goes from a photo to its object, and from an object to the list.
@@ -624,6 +691,7 @@ function goBack() {
   if (dialog.open) return false;
   if ($('keys').open) { $('keys').close(); return true; }
   if ($('viewer').open) $('viewer').close();
+  else if (view == 'spare' && !moving) checkupView();
   else if (opened) objectsView(opened.Name);
   else return false;
   return true;

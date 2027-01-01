@@ -24,6 +24,9 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `calibration.go`: recuerda cuando repetir bias y darks; los lee de las carpetas `Bias*` y `Dark*` junto a `Objects`
 - `checkup.go`: pestana Checkup y fechas de cuidado del equipo (`AstroSession checks.json`, junto a las fotos); `ninacheck.go`:
   compara perfiles y plugins de N.I.N.A., solo lee. `catalog/plugins.tsv`: textos a mano, fechas con `plugins.py` antes de publicar
+- `videos.go`: videos de planetas a `Videos/`, junto a `Objects`; camara y fecha salen de los metadatos (encabezado SER y el `.txt`)
+- `backup.go`: segunda copia en otro disco (nunca borra ni reemplaza), copia de los perfiles de N.I.N.A. en `NINA settings`,
+  y avisos de espacio y de flats de la ultima noche
 - `outlook.go`: vista previa apilada de cada objeto, guardada en la computadora; `stack.go` lee y suma los lights, `align.go`
   los alinea por estrellas y `develop.go` aclara el resultado. Solo leen. `shelf` y `files` (`window.go`): la coleccion no
   espera a la lectura de fotos, pero si a una transferencia
@@ -68,7 +71,7 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - Probar siempre con archivos de mentira, nunca con capturas reales.
 - Debe funcionar en Windows, macOS y Linux: rutas con `filepath`.
 - Dependencia aprobada: Wails, solo detras del tag `window`. Lo demas, biblioteca estandar, salvo que se apruebe otra.
-- Solo `carryOut` (`import.go`) ejecuta una sesion, para la ventana y la terminal. Los lights pasan al final: mientras
+- Solo `carryOut` (`import.go`) ejecuta una sesion, para la ventana y la terminal; los videos, `carryVideos`. Los lights pasan al final: mientras
   queden en el origen, el objeto se vuelve a ofrecer y una transferencia cortada se puede completar.
 
 ## Revisor por defecto

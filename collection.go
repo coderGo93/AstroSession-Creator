@@ -43,6 +43,7 @@ type shot struct {
 	Flat   bool
 	Filter string
 	How    settings
+	Size   int64
 }
 
 const anyFilter = "*"
@@ -295,7 +296,7 @@ func readCollection(places []place, loc *time.Location, progress func(files int)
 				if !yearFolder.MatchString(year) {
 					continue
 				}
-				err := walkPhotos(filepath.Join(dir, year), func(path string, _ os.FileInfo, header map[string]string, err error) {
+				err := walkPhotos(filepath.Join(dir, year), func(path string, info os.FileInfo, header map[string]string, err error) {
 					kindDir := filepath.Dir(path)
 					nightDir := filepath.Dir(kindDir)
 					kind := filepath.Base(kindDir)
@@ -323,7 +324,7 @@ func readCollection(places []place, loc *time.Location, progress func(files int)
 						nights[night] = n
 					}
 					filter := header["FILTER"]
-					total.Shots = append(total.Shots, shot{path, night, takenAt(header, path, loc), kind == kindFlat, filter, settingsFrom(header)})
+					total.Shots = append(total.Shots, shot{path, night, takenAt(header, path, loc), kind == kindFlat, filter, settingsFrom(header), info.Size()})
 					if kind == kindFlat {
 						n.flats[strings.ToLower(filter)] = true
 						return

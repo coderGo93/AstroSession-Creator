@@ -55,6 +55,7 @@ func newNINA(t *testing.T) ninaHere {
 	for i, filter := range []string{"Triband", "HaOIII"} {
 		writeFITS(t, filepath.Join(beside, "Objects", "M101", "2026", "Mar", "Night_02", "Lights", fmt.Sprint(i, ".fits")), filter, append(how, "IMAGETYP= 'LIGHT'", "EXPTIME = 300.", "FILTER  = '"+filter+"'")...)
 	}
+	writeFile(t, filepath.Join(n.d.root, libraryName, checksFile), `{"Done": {"copy": "2026-03-12"}}`)
 	for _, plugin := range []string{"Hocus Focus/NINA.Joko.Plugins.HocusFocus.dll", "Three Point Polar Alignment/NINA.Plugins.PolarAlignment.dll"} {
 		writeFile(t, filepath.Join(n.data, "Plugins", "3.0.0", filepath.FromSlash(plugin)), "x")
 	}
@@ -253,7 +254,7 @@ func TestCheckupCare(t *testing.T) {
 	if err := os.Chtimes(darks, made, made); err != nil {
 		t.Fatal(err)
 	}
-	if c := care("guidedarks"); !c.Seen || c.Ago != "3 months ago" && c.Ago != "2 months ago" {
+	if c := care("guidedarks"); c.From == "" || c.Ago != "3 months ago" && c.Ago != "2 months ago" {
 		t.Errorf("darks of PHD2: %+v", c)
 	}
 
@@ -306,7 +307,7 @@ func TestCheckupWithoutNINA(t *testing.T) {
 		t.Error("it did not wait for the collection")
 	}
 	must[Collection](t)(d.Collection())
-	if c := must[Checkup](t)(d.Checkup()); c.NINA || len(c.Fix)+len(c.Better)+len(c.Plugins) > 0 || len(c.Care) != len(cares) {
+	if c := must[Checkup](t)(d.Checkup()); c.NINA || len(c.Fix)+len(c.Better)+len(c.Plugins) > 0 || len(c.Care) != len(cares)-1 { // without the copy of its settings
 		t.Errorf("%+v", c)
 	}
 }

@@ -37,16 +37,26 @@ type capture struct {
 type scanResult struct {
 	Captures   []capture
 	Unreadable []string // FITS files whose header could not be read
-	Ignored    int      // files that are not FITS
-	Foreign    int      // of those, photos in formats that N.I.N.A. can also write
+	Ignored    int      // other files
+	Videos     []video
+	Foreign    int // of those, photos in formats that N.I.N.A. can also write
 }
 
 // scanCaptures walks the whole folder and reads every FITS header. A file may
 // be given instead of a folder.
 func scanCaptures(root string, loc *time.Location, progress func(files int)) (scanResult, error) {
 	var res scanResult
+	var videos, others []foundFile
 	err := walkPhotos(root, func(path string, info os.FileInfo, header map[string]string, err error) {
 		if !isFITS(path) {
+			file := foundFile{fileSize{path, info.Size()}, info.ModTime()}
+			if isVideo(path) {
+				videos = append(videos, file)
+				return
+			}
+			if isBesideVideo(path) {
+				others = append(others, file)
+			}
 			res.Ignored++
 			if isForeign(path) {
 				res.Foreign++
@@ -60,6 +70,10 @@ func scanCaptures(root string, loc *time.Location, progress func(files int)) (sc
 		progress(len(res.Captures) + 1)
 		res.Captures = append(res.Captures, newCapture(root, path, info.Size(), header, loc))
 	})
+	res.Videos = readVideos(root, videos, others, loc)
+	for _, v := range res.Videos {
+		res.Ignored -= len(v.Beside)
+	}
 	return res, err
 }
 

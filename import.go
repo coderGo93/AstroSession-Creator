@@ -84,14 +84,7 @@ func carryOut(s session, p plan) (done bool) {
 	}
 	showOK("Folders ready")
 	if len(p.Jobs) > 0 {
-		h, err := openHistory(s.Root)
-		if err != nil {
-			showWarning("This transfer will not be in the history: %v", err)
-		}
-		done = runCopy(lightsLast(p.Jobs), h)
-		if err := h.close(); err != nil {
-			showWarning("The history is incomplete: %v", err)
-		}
+		done = moveFiles(s.Root, lightsLast(p.Jobs))
 	}
 	if len(s.Folders) > 1 {
 		if path, err := writeSessionsFile(s.Folders); err != nil {
@@ -100,6 +93,19 @@ func carryOut(s session, p plan) (done bool) {
 			showOK("This object is in %d places; all its nights are in:", len(s.Folders))
 			showNote("%s", path)
 		}
+	}
+	return done
+}
+
+// moveFiles runs the jobs, in that order, and writes them in the history.
+func moveFiles(root string, jobs []copyJob) (done bool) {
+	h, err := openHistory(root)
+	if err != nil {
+		showWarning("This transfer will not be in the history: %v", err)
+	}
+	done = runCopy(jobs, h)
+	if err := h.close(); err != nil {
+		showWarning("The history is incomplete: %v", err)
 	}
 	return done
 }
@@ -409,6 +415,9 @@ func askCaptures(reader *bufio.Reader, root string, loc *time.Location, offers [
 			showWarning("%d FITS files could not be read and will stay where they are:", len(res.Unreadable))
 			showSome(res.Unreadable)
 		}
+		if len(res.Videos) > 0 {
+			showNote("%s left there: only the window files them", plural(len(res.Videos), "video"))
+		}
 		if res.Ignored > 0 {
 			showNote("%d files that are not FITS were ignored", res.Ignored)
 		}
@@ -485,8 +494,7 @@ func scanWithProgress(src string, loc *time.Location) (scanResult, error) {
 
 // rescan reads the folders again after a transfer. What cannot be read is not
 // offered.
-func rescan(sources []string, loc *time.Location) []capture {
-	var all []capture
+func rescan(sources []string, loc *time.Location) (all []capture, videos []video) {
 	seen := make(map[string]bool)
 	for _, src := range sources {
 		res, err := scanWithProgress(src, loc)
@@ -499,8 +507,14 @@ func rescan(sources []string, loc *time.Location) []capture {
 				all = append(all, c)
 			}
 		}
+		for _, v := range res.Videos {
+			if key := realPath(v.Path); !seen[key] {
+				seen[key] = true
+				videos = append(videos, v)
+			}
+		}
 	}
-	return all
+	return all, videos
 }
 
 // chooseCaptures keeps the lights and flats of this session, asking only when

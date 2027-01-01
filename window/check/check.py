@@ -42,6 +42,12 @@ for i in range(3):
 for i in range(2):
     photo(f"LIGHT/whale_{i}.fits", "LIGHT", "Wale Galaxy", 24 + i / 10, 300)
 photo("FLAT/flat.fits", "FLAT", "", 31, 1.2)
+# A video as SharpCap writes it: its header has the camera and the local time.
+ticks = int((night + datetime.timedelta(hours=25) - datetime.datetime(1, 1, 1)).total_seconds()) * 10**7
+ser = photos / "Jupiter" / "01_00_00.ser"
+ser.parent.mkdir()
+ser.write_bytes(struct.pack("<14s7i40s40s40s2q", b"LUCAM-RECORDER", 0, 8, 0, 64, 48, 8, 2, b"", b"ZWO ASI585MC Pro", b"", ticks, 0) + bytes(64 * 48 * 2))
+ser.with_suffix(".CameraSettings.txt").write_text("[ZWO ASI585MC Pro]\nGain=252\n")
 (drive / "AstroPhotography").mkdir(parents=True)
 nina = home / "Local" / "NINA"
 (nina / "Logs").mkdir(parents=True)
@@ -51,9 +57,11 @@ nina = home / "Local" / "NINA"
     '<Profile xmlns="http://schemas.datacontract.org/2004/07/NINA.Profile"><ImageFileSettings><FilePath>'
     + str(photos).replace("&", "&amp;") + f"</FilePath></ImageFileSettings><LastUsed>{night:%Y-%m-%dT%H:%M:%S}</LastUsed><Name>EdgeHD8_f10</Name>"
     "<TelescopeSettings><FocalLength>2032</FocalLength><FocalRatio>7</FocalRatio></TelescopeSettings></Profile>", "utf-8")
-content = {p.name: p.read_bytes() for p in photos.rglob("*.fits")}
+content = {p.name: p.read_bytes() for p in photos.rglob("*") if p.is_file()}
+spare = home / "Second"
+spare.mkdir()
 
-env = dict(os.environ, HOME=str(home), APPDATA=str(home / "Roaming"), LOCALAPPDATA=str(home / "Local"), ASTRO_DRIVE=str(reports))
+env = dict(os.environ, HOME=str(home), APPDATA=str(home / "Roaming"), LOCALAPPDATA=str(home / "Local"), ASTRO_DRIVE=str(reports), ASTRO_PHOTOS=str(spare))
 window = subprocess.Popen([program, str(drive)], env=env)
 try:
     closed = window.wait(90) is not None
@@ -62,6 +70,7 @@ except subprocess.TimeoutExpired:
     window.kill()
 
 log = (reports / "log.txt").read_text("utf-8") if (reports / "log.txt").exists() else "the page did not run"
+sys.stdout.reconfigure(encoding="utf-8")  # the console of Windows has no arrows
 print(log)
 arrived = sorted(p for p in drive.rglob("*") if p.suffix in (".fits", ".log"))
 for p in arrived:
@@ -71,10 +80,23 @@ if not closed:
     problems.append("the window did not finish")
 if "FINISHED" not in log:
     problems.append("the steps were not completed")
-if left := list(photos.rglob("*.fits")):
+if left := [p for p in photos.rglob("*") if p.is_file()]:
     problems.append(f"left in the source: {left}")
 if len(arrived) != 3 + 2 + 2 + 2:  # lights, and the flat and the log in both objects
     problems.append(f"{len(arrived)} files arrived")
+video = drive / "AstroPhotography/SharpCap/ASI585MC Pro/Videos/Jupiter" / f"{night:%Y}" / night.strftime("%B") / f"{night:%d}"
+for name in ("01_00_00.ser", "01_00_00.CameraSettings.txt"):
+    if not (video / name).exists() or (video / name).read_bytes() != content[name]:
+        problems.append(f"the video is not in its place: {name}")
+if not list(drive.glob("AstroPhotography/NINA settings/*/a.profile")):
+    problems.append("the settings of N.I.N.A. were not copied")
+if "ok: the second copy is ready" in log:
+    library, second = drive / "AstroPhotography", spare / "AstroSession backup"
+    for p in library.rglob("*"):
+        if p.is_file() and not p.name.startswith((".", "AstroSession checks")) and (not (second / p.relative_to(library)).exists() or (second / p.relative_to(library)).read_bytes() != p.read_bytes()):
+            problems.append(f"not in the second copy: {p.relative_to(library)}")
+elif "ok: the same drive is refused" not in log or sys.platform == "win32":
+    problems.append("the second copy was not made")
 problems += [f"different: {p}" for p in arrived if p.suffix == ".fits" and p.read_bytes() != content[p.name]]
 shutil.rmtree(home, ignore_errors=True)
 shutil.rmtree(drive, ignore_errors=True)
