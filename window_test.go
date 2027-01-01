@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"reflect"
 	"strings"
 	"testing"
@@ -357,6 +358,9 @@ func TestWindowWithoutTheDrive(t *testing.T) {
 // The drive goes away at every possible moment. After connecting it, what the
 // window offers must be enough to complete every object, with its flats and logs.
 func TestInterruptedTransferIsCompleted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not rename a folder with open files, which is how the drive goes away here")
+	}
 	halfway := 0
 	for cut := 1; ; cut++ {
 		d := twoObjects(t)

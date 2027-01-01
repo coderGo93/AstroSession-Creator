@@ -21,6 +21,27 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **Light/Flat Checks**: Files whose type does not match their folder are left alone, and suspiciously short lights are questioned.
 - **Safe to Repeat**: Files that are already there and identical are skipped; different files with the same name get a suffix.
 
+## How to Use It
+First [install the launcher](#recommended-open-with-a-double-click-always-up-to-date) next to your `AstroPhotography` folder.
+
+### In the window (macOS and Windows)
+1. Connect the drive with your photos and the one with your objects, and double-click the launcher.
+2. If it does not know where your objects are, drag or choose your `AstroPhotography` folder. It remembers it.
+3. Drag the folder written by N.I.N.A. or ASIAIR, or click to choose it. Next time it reads it by itself, as it does with a connected ASIAIR drive.
+4. Answer its questions, if any, such as a name it does not recognize. **Leave it for later** keeps that object in the source.
+5. Check the night: each number on the strip is an object of the list. Uncheck what you do not want to move, and open **Details** to see the destination folders.
+6. Press **Transfer**. Nothing moves before this. Keep both drives connected until it says **Done**.
+
+If a drive is disconnected halfway, connect it and press **Try again**: it goes on with what is missing. **Collection** shows the hours, nights and missing flats of all your objects, and only reads.
+
+### In the terminal (also Linux)
+Run it and follow the questions: photos, object and date. Enter accepts what it proposes, and it shows a preview before asking for confirmation. Type `all` when it asks for the photos to see your collection.
+
+### Good to know
+- The originals leave the source: on the same drive they are moved, and to another drive they are removed after the copy is verified. To keep them, make your own copy first.
+- On macOS, the first time it may ask for permission to use the external drive.
+- Windows cannot read drives formatted for Mac (APFS or HFS+) without extra software. exFAT works on both.
+
 ## Folder Structure Output
 It automatically creates the optimal storage topology for PixInsight workflows:
 ```
