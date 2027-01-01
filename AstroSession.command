@@ -1,9 +1,10 @@
 #!/bin/sh
-# Opens AstroSession, updating it first if there is a new release.
+# Opens AstroSession, updating it and this file first if there is a new release.
 # Put this file next to your AstroPhotography folder (or in the folder that holds
 # your object folders) and double-click it.
 # macOS opens the window and Linux the terminal version; on Windows use AstroSession.bat.
 
+self=$(basename "$0")
 cd "$(dirname "$0")" || exit 1
 releases="https://github.com/coderGo93/AstroSession-Creator/releases"
 # One folder per system, so that a drive can be used on several.
@@ -34,6 +35,19 @@ download() {
 	rm -rf "$dir/old" "$new"
 }
 
+# The next time it opens, the new launcher is used. This one keeps running: the
+# new file takes its name, without writing over it. Not in a copy of the code.
+update_launcher() {
+	[ "$latest" = "$(cat "$dir/launcher" 2>/dev/null)" ] || [ -e .git ] && return
+	new=".astrosession/launcher.new"
+	if curl -fsL -m 20 -o "$new" "$releases/download/$latest/AstroSession.command" &&
+		[ "$(head -n 1 "$new")" = "#!/bin/sh" ] && sh -n "$new" 2>/dev/null &&
+		chmod +x "$new" && mv -f "$new" "./$self"; then
+		echo "$latest" > "$dir/launcher"
+	fi
+	rm -f "$new"
+}
+
 # The "latest" page redirects to .../tag/<version>. Empty without internet.
 latest=$(curl -s -o /dev/null -m 10 -w '%{redirect_url}' "$releases/latest" | sed -n 's#.*/tag/##p')
 installed=$(cat "$dir/version" 2>/dev/null)
@@ -49,6 +63,8 @@ if [ ! -x "$run" ]; then
 	echo "AstroSession is not installed yet. Connect to the internet and try again."
 	exit 1
 fi
+[ -n "$latest" ] && update_launcher
+echo "AstroSession $(cat "$dir/version" 2>/dev/null)"
 if [ "$(uname -s)" = Darwin ]; then
 	open "$app" --args "$PWD" || exit 1 # it looks for your objects here
 	# Terminal would leave this window open. Only this one is closed, and Terminal

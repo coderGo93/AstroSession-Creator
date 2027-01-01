@@ -173,6 +173,10 @@ func reference(ctx context.Context, lights []lightFrame) (best *plane, stars []s
 	return best, stars
 }
 
+// oneRead: a portable drive gives a third of its speed when several photos are
+// read at once (255 instead of 675 MB/s). The rest of the work is in parallel.
+var oneRead sync.Mutex
+
 // readSmall reads a photo of 16 bits, averaging its pixels in cells.
 func readSmall(path string) (*plane, error) {
 	f, err := os.Open(path)
@@ -198,7 +202,10 @@ func readSmall(path string) (*plane, error) {
 		step = max(step+step%2, 2)
 	}
 	data := make([]byte, w*h*2)
-	if _, err := f.ReadAt(data, start); err != nil {
+	oneRead.Lock()
+	_, err = f.ReadAt(data, start)
+	oneRead.Unlock()
+	if err != nil {
 		return nil, errors.New("the photo is incomplete")
 	}
 	p := &plane{w: w / step, h: h / step, mono: colors == nil}

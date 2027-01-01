@@ -27,12 +27,18 @@ func pauseBeforeExit(reader *bufio.Reader) {
 	_, _ = reader.ReadString('\n')
 }
 
+// version is set when a release is built.
+var version string
+
+// named adds the version to the name of the program.
+func named(name string) string { return strings.TrimSpace(name + " " + version) }
+
 func main() {
 	if openWindow() {
 		return
 	}
 	reader := bufio.NewReader(os.Stdin)
-	showTitle("AstroSession Creator", "Nothing changes until you confirm the preview")
+	showTitle(named("AstroSession Creator"), "Nothing changes until you confirm the preview")
 	if cwd, err := os.Getwd(); err != nil {
 		showError("Could not get the current directory: %v", err)
 	} else if err := run(reader, resolveBaseDir(os.Args[0], cwd), time.Now(), memoryPath()); err != nil {

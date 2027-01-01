@@ -35,7 +35,8 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `catalog/`: datos de OpenNGC y Stellarium (por eso el repo es GPL-3.0); `objects.tsv` lo genera `build.py`, no editar a mano
 - `api.go`: consulta a SIMBAD, solo si no esta en el catalogo
 - `fileops.go`: mover en el mismo disco, copiar y verificar entre discos
-- `AstroSession.command` (macOS: ventana; Linux: terminal) y `AstroSession.bat` (Windows: ventana): bajan la ultima version y la abren
+- `AstroSession.command` (macOS: ventana; Linux: terminal) y `AstroSession.bat` (Windows: ventana): bajan la ultima version y la abren,
+  y se reemplazan a si mismos. `launcher_test.go` los corre en cada sistema: un lanzador roto se propagaria solo
 - `.github/workflows/deploy.yml`: compila y publica binarios al subir un tag `v*`; `windows-window.yml`:
   usa la ventana en un Windows real con fotos de mentira (`window/check/`) antes de publicar; a mano prueba tambien el `.bat`
 

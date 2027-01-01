@@ -159,7 +159,7 @@ func openWindow() bool {
 	w.desk.talk.onProgress = func(_ float64, text string) { w.app.Event.Emit("reading", text) }
 
 	options := application.WebviewWindowOptions{
-		Title: "AstroSession", Width: 880, Height: 740, MinWidth: 640, MinHeight: 540,
+		Title: named("AstroSession"), Width: 880, Height: 740, MinWidth: 640, MinHeight: 540,
 		EnableFileDrop: true, BackgroundColour: application.NewRGB(246, 248, 251),
 	}
 	if w.app.Env.IsDarkMode() { // what is seen until the page is ready

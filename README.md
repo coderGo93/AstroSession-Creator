@@ -83,7 +83,7 @@ AstroPhotography/
 You do NOT need to install Go to use this tool!
 
 ### Recommended: open with a double click, always up to date
-Put the launcher next to your `AstroPhotography` folder, such as the root of your external drive, or in the folder that holds your object folders. It downloads the right version for your computer, updates it when there is a new release, and works offline after the first time. It opens the window on macOS and Windows, and the terminal version on Linux.
+Put the launcher next to your `AstroPhotography` folder, such as the root of your external drive, or in the folder that holds your object folders. It downloads the right version for your computer, updates it and itself when there is a new release, and works offline after the first time. The title shows the version in use. It opens the window on macOS and Windows, and the terminal version on Linux.
 
 **macOS / Linux**: run this once in that folder, then double-click `AstroSession.command` (on Linux, run `./AstroSession.command`):
 ```bash

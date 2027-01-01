@@ -9,7 +9,7 @@ export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 for arch in arm64 amd64; do
-	GOOS=darwin GOARCH=$arch go build -tags "window production $EXTRA_TAGS" -trimpath -ldflags '-s -w' -o "$tmp/$arch" .
+	GOOS=darwin GOARCH=$arch go build -tags "window production $EXTRA_TAGS" -trimpath -ldflags "-s -w -X main.version=$2" -o "$tmp/$arch" .
 done
 mkdir -p "$out/MacOS" "$out/Resources"
 lipo -create -output "$out/MacOS/AstroSession" "$tmp/arm64" "$tmp/amd64"

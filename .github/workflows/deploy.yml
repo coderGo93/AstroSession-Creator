@@ -67,15 +67,16 @@ jobs:
 
       - name: Compile the Windows window
         env: { GOOS: windows, GOARCH: amd64, CGO_ENABLED: 0 }
-        run: go build -tags "window production" -trimpath -ldflags "-s -w -H windowsgui" -o AstroSession_windows_x64.exe .
+        run: go build -tags "window production" -trimpath -ldflags "-s -w -H windowsgui -X main.version=$GITHUB_REF_NAME" -o AstroSession_windows_x64.exe .
 
       - name: Compile the terminal versions
         env: { CGO_ENABLED: 0 }
         run: |
-          GOOS=windows GOARCH=amd64 go build -o AstroSession-Creator_windows_x64.exe .
-          GOOS=linux GOARCH=amd64 go build -o AstroSession-Creator_linux_x64 .
-          GOOS=darwin GOARCH=amd64 go build -o AstroSession-Creator_mac_intel .
-          GOOS=darwin GOARCH=arm64 go build -o AstroSession-Creator_mac_silicon .
+          GOOS=windows GOARCH=amd64 go build -ldflags "-X main.version=$GITHUB_REF_NAME" -o AstroSession-Creator_windows_x64.exe .
+          GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=$GITHUB_REF_NAME" -o AstroSession-Creator_linux_x64 .
+          GOOS=darwin GOARCH=amd64 go build -ldflags "-X main.version=$GITHUB_REF_NAME" -o AstroSession-Creator_mac_intel .
+          GOOS=darwin GOARCH=arm64 go build -ldflags "-X main.version=$GITHUB_REF_NAME" -o AstroSession-Creator_mac_silicon .
+          ./AstroSession-Creator_linux_x64 </dev/null | grep -F "AstroSession Creator $GITHUB_REF_NAME"
 
       - name: Auto-Release
         uses: softprops/action-gh-release@v2
