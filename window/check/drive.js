@@ -25,6 +25,11 @@
     await log($('main').innerText); await wait(700); document.querySelector('.grid button').click();
     await until(() => $('viewer').querySelector('img')?.naturalWidth > 50, 'a photo');
     await log($('viewer').innerText); await wait(700); $('viewer').close(); await wait(1500);
+    $('tabK').click();
+    await until(() => $('main').innerText.includes('Focal ratio'), 'the checkup found N.I.N.A. by itself');
+    await log($('main').innerText); await wait(1500);
+    document.querySelectorAll('.fold').forEach(d => { d.open = true; }); document.querySelector('#care-collimation button').click();
+    await until(() => $('care-collimation').innerText.includes('Today'), 'noted in the checkup'); await wait(700);
     await log('FINISHED');
   } finally { await go('Quit'); }
 })();

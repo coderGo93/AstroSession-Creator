@@ -16,6 +16,7 @@ type settings struct {
 	Focal           float64 // mm
 	Exposure        float64 // seconds
 	Gain, Temp      string
+	Offset          string
 	Angle           float64 // see angle.go
 }
 
@@ -27,6 +28,7 @@ func settingsFrom(header map[string]string) settings {
 		Guide:    header["GUIDECAM"],
 		Exposure: exposureTime(header),
 		Gain:     wholeNumber(header["GAIN"]),
+		Offset:   wholeNumber(header["OFFSET"]),
 		Temp:     wholeNumber(header["SET-TEMP"]),
 		Angle:    angleFrom(header),
 	}
@@ -71,10 +73,31 @@ func equipment(all []settings) string {
 	case high == 0:
 	case high-low <= high/50:
 		parts = append(parts, fmt.Sprintf("%.0f mm", (low+high)/2))
+	case len(focals(all)) > 1:
+		parts = append(parts, strings.Join(focals(all), " and "))
 	default:
 		parts = append(parts, fmt.Sprintf("%.0f to %.0f mm", low, high))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// focals returns the focal lengths that are clearly different, as with and
+// without a reducer: photos at different scales cannot share their flats.
+func focals(all []settings) (different []string) {
+	var mm []float64
+	for _, s := range all {
+		if s.Focal > 0 {
+			mm = append(mm, s.Focal)
+		}
+	}
+	sort.Float64s(mm)
+	for first, i := 0, 1; i <= len(mm); i++ {
+		if i == len(mm) || mm[i] > mm[i-1]*1.1 {
+			different = append(different, fmt.Sprintf("%.0f mm", mm[(first+i-1)/2]))
+			first = i
+		}
+	}
+	return different
 }
 
 // subs says how the photos of a filter were taken: "95 × 300s, gain 100, -5 °C".

@@ -18,6 +18,11 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **What to Do Next**: The collection says which objects have new nights since your last file in `Final`, the camera angle to repeat, and the nights taken at another angle, whose corners do not match.
 - **How Each Night Went**: Open a night to see a graph with the stars of each photo, the guiding, the focus and the meridian flip, how many hours look good, and which photos to check before stacking and why. It compares each photo with the others of that night, and only marks them: nothing is moved or left out. The guiding comes from the PHD2 log, and the focus and the flip from the ASIAIR log.
 - **All Your Equipment Together**: The same object photographed with ASIAIR, N.I.N.A. or a Seestar appears once, with what each one has, and the list can show only one equipment. The photos of the Seestar are read from `Seestar/Subs`, and nothing is transferred there. Common filter names are recognized (`Ha`, `H-alpha`), but a brand is not, so use the same names in every program.
+- **Checkup**: A page with what to look at before the next night, and a number on its tab when there is something. Each thing is one line, such as `Offset 30 → 50`; click it to see why and where it is changed.
+  - **N.I.N.A.**: On the computer that has it, it is found by itself. All its profiles are compared with what this program reads, with your bias, with the filters of your photos and with its documentation. It is only read: N.I.N.A. keeps its profile open and saves over it, so you make the change there.
+  - **Plugins**: What each installed one does, and if it is for other equipment, similar to another, or long without updates. It also names a few that could help. The dates come from the [official list](https://github.com/isbeorn/nina.plugin.manifests), as it was when the version was made.
+  - **Care**: Collimation, PHD2 calibration and darks, desiccant, and a copy of the settings, with when each is needed and the date you last did it.
+- **Bias and Darks Reminder**: The checkup says when the bias or darks of a cooled camera are more than six months old, and when there are none with the gain and offset of your last lights (for darks, also the temperature and exposure). They are read from folders that begin with `Bias` or `Dark`, next to `Objects`. Six months is only a reminder: there is no official time.
 - **Goal and Notes**: Write how many hours you want for an object and what is missing. They are saved in `AstroSession notes.json`, next to the photos. The nights can also be copied in the format that AstroBin imports.
 - **Look at Any Photo**: Open a night to see its lights, rejected lights and flats, in color and stretched, without opening PixInsight. The arrows go to the next one.
 - **What You Have**: It shows how many objects and nights you have when it opens, and the nights of the object you choose.
@@ -40,7 +45,7 @@ First [install the launcher](#recommended-open-with-a-double-click-always-up-to-
 
 If a drive is disconnected halfway, connect it and press **Try again**: it goes on with what is missing.
 
-**Collection** only reads. Choose an object, then a night, then a photo; Esc goes back. The picture of each object is the newest JPG or PNG in its `Final` folder.
+**Collection** only reads. Choose an object, then a night, then a photo. Esc goes back. Everything also works without a mouse: press **?** to see the keys. The picture of each object is the newest JPG or PNG in its `Final` folder.
 
 ### In the terminal (also Linux)
 Run it and follow the questions: photos, object and date. Enter accepts what it proposes, and it shows a preview before asking for confirmation. Type `all` when it asks for the photos to see your collection.

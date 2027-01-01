@@ -162,3 +162,23 @@ func TestListOfSessionsNamesTheKeyword(t *testing.T) {
 		t.Errorf("%s", text)
 	}
 }
+
+func TestTwoFocalLengths(t *testing.T) {
+	d := newDrive(t)
+	shoot := func(night, mm string) {
+		writeFITS(t, filepath.Join(d.root, filepath.FromSlash(asiair+"M51/2026/Mar/"+night+"/Lights/a.fit")), mm, "EXPTIME = 60.", "FOCALLEN= "+mm, "DATE-LOC= '2026-03-01T22:00:00'")
+	}
+	scales := func() string {
+		w, _ := d.window("")
+		return must[Collection](t)(w.Collection()).Objects[0].Setups[0].Scales
+	}
+	shoot("Night_02", "1422")
+	shoot("Night_03", "1468") // the same, measured in the sky
+	if got := scales(); got != "" {
+		t.Errorf("one telescope: %q", got)
+	}
+	shoot("Night_04", "2032") // without the reducer
+	if got := scales(); got != "1422 mm and 2032 mm" {
+		t.Errorf("with and without reducer: %q", got)
+	}
+}

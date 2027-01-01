@@ -35,7 +35,7 @@ const payload = e => e.data;
 // tidy writes the names of folders as they are said.
 const tidy = s => s.replace(/Night_\d+ (\w+ \d+), (\d+ to \d+)/g, '$2 $1').replaceAll('_', ' ');
 
-// view is what is on screen: library, transfer or collection.
+// view is what is on screen: library, transfer, collection or checkup.
 let view = '', home = {}, review = null, off = new Set();
 // reading is what the program does for the transfer, also while the collection is
 // on screen. Only moving files blocks the rest.
@@ -72,7 +72,7 @@ async function task(text, job, behind) {
   catch (e) { if (reading == mine) throw e; }
   finally { clearTimeout(slow); if (reading == mine) reading = null; }
 }
-const setMoving = on => { moving = on; $('tabT').disabled = $('tabC').disabled = $('root').disabled = on; };
+const setMoving = on => { moving = on; $('tabT').disabled = $('tabC').disabled = $('tabK').disabled = $('root').disabled = on; };
 
 function setHome(h2) { home = h2; $('root').textContent = home.Root ? '\u200e' + home.Root : ''; }
 
@@ -350,7 +350,10 @@ async function nightPhotos(night, box) {
     how.replaceChildren(...[
       h('p', {}, !r.Compared ? 'There are too few photos or stars to compare them.' : r.Doubtful ? `${r.Useful} of ${r.Hours} look good. ${plural(r.Doubtful, 'photo')} to check before stacking.` : `All ${r.Hours} look good.`, r.Guide && ` Guiding: ${r.Guide}.`),
       r.Compared && nightGraph(r, look)].filter(x => x));
-    regroup(); drawTabs(); pick(picked);
+    // The photos stay as they were: how many, and the one in use.
+    const at = [...grid.children].indexOf(document.activeElement), on = tabs.contains(document.activeElement);
+    regroup(); drawTabs(); pick(picked, grid.children.length > firstPhotos ? grid.children.length : 0);
+    if (at >= 0) grid.children[at]?.focus(); else if (on) tabs.querySelector('[aria-pressed=true]')?.focus();
   };
   const more = h('button', {className: 'link'});
   box.replaceChildren(how, tabs, grid, more);
@@ -405,6 +408,7 @@ function collect() {
     let c;
     do { c = await go('Collection'); } while (c.Root != home.Root); // another was chosen meanwhile
     kept = c;
+    await recheck();
   })().finally(() => { collecting = null; });
   return collecting;
 }
@@ -527,7 +531,8 @@ function objectView(o) {
     o.New > 0 && h('p', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture. It may be time to process it again.`),
     (finals.length || quick) && [frame, progress, tiles],
     !finals.length && h('p', {className: 'bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
-    h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`), s.Angle && h('div', {className: 'bits'}, `Camera angle: ${s.Angle}. Repeat it to add more nights.`)),
+    h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`), s.Angle && h('div', {className: 'bits'}, `Camera angle: ${s.Angle}. Repeat it to add more nights.`),
+        s.Scales && h('div', {className: 'warn'}, `Taken at ${s.Scales}. Process each one separately, with its own flats.`)),
       (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))]),
       (o.Renamed || []).map(r => h('p', {className: 'warn'}, `${r} are the same filter with two names. PixInsight groups by name, so put them together there.`))),
     notesOf(o),
@@ -550,17 +555,154 @@ function objectView(o) {
   $('back').focus({preventScroll: true});
 }
 
-function current(tab) { for (const t of 'TC') $('tab' + t).setAttribute('aria-current', t == tab ? 'page' : 'false'); }
+// ---- The checkup: what to look at before the next night
+
+let checkup = null, checkupTrouble = null;
+async function recheck() {
+  try { checkup = await go('Checkup'); checkupTrouble = null; } catch (e) { checkupTrouble = e; }
+  const due = checkup?.Fix?.length || 0;
+  $('due').hidden = !due; $('due').textContent = due; $('due').setAttribute('aria-label', `, ${due} to look at`);
+}
+async function checkupView() {
+  view = 'checkup'; opened = null; current('K'); footer();
+  if (checkup) drawCheckup(); else { show(h('h1', {}, 'Checkup'), loadingBar(), h('div', {className: 'sub'}, 'Looking at your equipment…')); main.setAttribute('aria-busy', 'true'); }
+  const before = JSON.stringify(checkup);
+  try { kept ? await recheck() : await collect(); } catch (e) { checkupTrouble = e; }
+  if (view != 'checkup') return;
+  if (checkup && (JSON.stringify(checkup) != before || main.hasAttribute('aria-busy'))) drawCheckup();
+  if (checkupTrouble) { if (!checkup) show(h('h1', {}, 'Checkup'), h('button', {className: 'act lead', onclick: checkupView}, 'Try again')); fail(checkupTrouble); }
+}
+const mark = kind => svg('0 0 18 18', 'mark ' + kind, ...(kind == 'ok' ? [['path', {d: 'M4 9.5l3.4 3.4L14 5.8'}]] : kind == 'fix' ? [['path', {d: 'M9 2.5L16.5 15.5H1.5Z'}], ['path', {d: 'M9 7.5v3.6M9 13.2v.1'}]] : [['circle', {cx: 9, cy: 9, r: 3}]]));
+async function change(job, focus) {
+  try { await job(); } catch (e) { return fail(e); }
+  await recheck();
+  if (view == 'checkup') { drawCheckup(); (main.querySelector(focus) || main.querySelector('summary'))?.focus(); }
+}
+function drawCheckup() {
+  const c = checkup, scroll = main.scrollTop, open = new Set([...main.querySelectorAll('details[open]')].map(d => d.dataset.key)), on = document.activeElement?.closest('details')?.dataset.key;
+  const row = (kind, key, title, value, ...inside) => h('details', {className: 'item', 'data-key': key, open: open.has(key)},
+    h('summary', {}, mark(kind), h('b', {}, title), h('span', {className: 'value'}, value)), h('div', {className: 'more'}, inside));
+  const where = text => h('p', {className: 'bits'}, 'In N.I.N.A.: ', h('b', {}, text));
+  const one = (kind, hidden) => k => {
+    const copy = k.Copy && h('button', {className: 'link', onclick: async () => { copy.textContent = await go('Copy', k.Copy) ? 'Copied' : 'It could not be copied'; }}, `Copy ${k.Copy}`);
+    return row(kind, k.Key, k.Title, k.Want ? [k.Now, h('i', {'aria-label': 'to'}, ' → '), h('b', {}, k.Want)] : k.Now, h('p', {}, k.Why), k.Where && where(k.Where),
+      k.In?.length > 0 && h('p', {className: 'bits'}, `Only in ${k.In.join(', ')}`),
+      h('div', {className: 'acts'}, copy, h('button', {className: 'link', onclick: () => change(() => go('Ignore', k.Key, !hidden), 'summary')}, hidden ? 'Show it again' : 'Do not show it again')));
+  };
+  const group = (title, rows) => rows.length > 0 && h('section', {}, title && h('h2', {}, title), h('div', {className: 'items'}, rows));
+  const folded = (key, title, ...rows) => h('details', {className: 'fold', 'data-key': key, open: open.has(key)}, h('summary', {}, title), rows);
+  const now = new Date(), today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+  const fix = c.Fix || [], better = c.Better || [], mine = c.Installed || [], odd = mine.filter(p => p.Note).length, undated = c.Care.filter(k => !k.Last).length;
+  show(h('h1', {}, fix.length ? `${plural(fix.length, 'thing')} to look at` : 'All is in order'),
+    h('div', {className: 'sub'}, c.NINA ? `N.I.N.A.: ${plural((c.Profiles || []).length, 'profile')}, ${plural(mine.length, 'plugin')}` : 'N.I.N.A. is not on this computer. Open this where it is, and its settings are checked too.'),
+    c.Problem && h('p', {className: 'warn'}, c.Problem),
+    group('', fix.map(one('fix'))), group('Could be better', better.map(one('tip'))),
+    folded('care', 'Care of your equipment' + (undated ? `, ${undated} without a date` : ''), h('ul', {className: 'care'}, c.Care.map(k => h('li', {id: 'care-' + k.ID}, mark(k.Last ? 'ok' : 'tip'),
+      h('div', {}, h('b', {}, k.Title), h('div', {className: 'bits'}, k.When)), h('span', {className: 'value'}, k.Ago || 'No date yet', k.Seen && h('div', {}, 'Read from PHD2')),
+      k.Ago == 'Today' && !k.Seen ? h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, ''), `#care-${k.ID} button`)}, 'Undo') : h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, today), `#care-${k.ID} button`)}, 'Done today'))))),
+    mine.length > 0 && folded('mine', `Your plugins (${mine.length})` + (odd ? `, ${odd} to look at` : ''), h('div', {className: 'items'}, [...mine].sort((a, b) => !a.Note - !b.Note).map(p =>
+      row(p.Note ? 'tip' : 'ok', 'plugin ' + p.Name, p.Name, p.Note, h('p', {}, p.What || 'N.I.N.A. did not publish it, so nothing is known of it.'), p.Updated && h('p', {className: 'bits'}, `Last version: ${p.Updated}`))))),
+    c.Plugins?.length > 0 && folded('others', `Plugins that could help (${c.Plugins.length})`, h('dl', {className: 'more'}, c.Plugins.map(p => [h('dt', {}, p.Title), h('dd', {className: 'bits'}, p.Why)])), where('Plugins › Available')),
+    c.Fine?.length > 0 && folded('fine', `In order (${c.Fine.length})`, h('p', {}, c.Fine.join(', '))),
+    c.Ignored?.length > 0 && folded('ignored', `Not shown (${c.Ignored.length})`, h('div', {className: 'items'}, c.Ignored.map(one('tip', true)))));
+  main.scrollTop = scroll;
+  if (on) [...main.querySelectorAll('details')].find(d => d.dataset.key == on)?.querySelector('summary').focus({preventScroll: true});
+}
+
+function current(tab) { for (const t of 'TCK') $('tab' + t).setAttribute('aria-current', t == tab ? 'page' : 'false'); }
 $('tabT').onclick = () => { if (!moving && view != 'library') transferView(); };
 $('tabC').onclick = () => { if (!moving && view != 'library') collectionView(); };
+$('tabK').onclick = () => { if (!moving && view != 'library') checkupView(); };
 $('root').onclick = () => { if (!moving) libraryView(); };
 Events.On('dropped', e => {
   const paths = payload(e);
   if (moving || !paths?.length) return;
   view == 'library' ? library(paths[0], false) : read(paths);
 });
+// goBack goes from a photo to its object, and from an object to the list.
+function goBack() {
+  if (dialog.open) return false;
+  if ($('keys').open) { $('keys').close(); return true; }
+  if ($('viewer').open) $('viewer').close();
+  else if (opened) objectsView(opened.Name);
+  else return false;
+  return true;
+}
+// Everything can be done without a mouse. Tab goes to every button, and these
+// are shorter.
+const mac = /Mac/.test(navigator.platform), ctrl = mac ? '⌘' : 'Ctrl';
+function showKeys() {
+  const row = (what, ...keys) => [h('dt', {}, keys.map((k, i) => [i ? ' ' : '', h('kbd', {}, k)])), h('dd', {}, what)];
+  const close = h('button', {className: 'act main', onclick: () => $('keys').close()}, 'Close');
+  $('keys').replaceChildren(h('h2', {id: 'keysTitle'}, 'Keys'), h('dl', {},
+    row('Transfer, Collection or Checkup', `${ctrl} 1`, `${ctrl} 2`, `${ctrl} 3`), row('Choose the folder with your photos', `${ctrl} O`), row('The main button, such as Transfer', `${ctrl} Enter`),
+    row('Move in a list or between photos', '↑', '↓', '←', '→'), row('Check or uncheck an object', 'Space'), row('Open', 'Enter', '→'),
+    row('Go back', 'Esc', mac ? 'Delete' : 'Backspace', '←'), row('Go to the next button', 'Tab'), row('This list', '?')), h('div', {className: 'line'}, h('span'), close));
+  const from = document.activeElement;
+  $('keys').onclose = () => { if (from != document.body) from.focus(); };
+  $('keys').showModal(); close.focus();
+}
+$('help').onclick = showKeys;
+// step moves the focus in a list that goes down.
+function step(list, on, key) {
+  const at = list.indexOf(on), to = key == 'ArrowDown' ? list[at + 1] : key == 'ArrowUp' && at > 0 ? list[at - 1] : null;
+  to?.focus();
+  return !!to;
+}
+// beside is where an arrow goes from one of several things in rows.
+function beside(list, at, key) {
+  const top = list[0].offsetTop, wide = list.findIndex(x => x.offsetTop != top), row = wide < 0 ? list.length : wide;
+  return list[at + {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -row, ArrowDown: row}[key]];
+}
+addEventListener('mouseup', e => { if (e.button == 3 && goBack()) e.preventDefault(); }); // the back button of a mouse
 addEventListener('keydown', e => {
-  if (e.key == 'Escape' && opened && !dialog.open && !$('viewer').open) return objectsView(opened.Name);
+  const on = document.activeElement, writing = on.matches('input:not([type=checkbox]), textarea, select');
+  const plain = !(e.metaKey || e.ctrlKey || e.altKey || e.shiftKey), photos = $('viewer').open;
+  if (e.key == 'Tab' && on == document.body && !dialog.open && !photos && !$('keys').open) { // the button in use is gone
+    const first = main.querySelector('button:not(:disabled), input:not(:disabled), select') || $('tabT');
+    e.preventDefault(); return first.focus();
+  }
+  if (e.key == 'Escape') {
+    e.preventDefault(); // or macOS sends it again without end
+    if (e.repeat) return;
+    if (dialog.open) return dialog.oncancel?.(e);
+    return writing ? on.blur() : goBack(); // leaving the field saves it
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key == 'Enter') {
+    const button = (dialog.open ? dialog : foot).querySelector('.main');
+    if (!$('keys').open && !photos && button && !e.repeat) { e.preventDefault(); button.click(); }
+    return;
+  }
+  if (e.key == '?' && !writing && !dialog.open && !photos && !$('keys').open) { e.preventDefault(); return showKeys(); }
+  if ($('keys').open && e.key != 'Backspace') return;
+  if ((e.metaKey || e.ctrlKey) && '123'.includes(e.key) && !dialog.open && !photos) { e.preventDefault(); return $('tab' + 'TCK'[e.key - 1]).click(); }
+  if (dialog.open && plain && !writing && /^Arrow(Up|Down)$/.test(e.key)) { if (step([...dialog.querySelectorAll('.choices input, button.choice')], on, e.key)) e.preventDefault(); return; }
+  if (view == 'transfer' && !dialog.open && plain && !writing && /^Arrow(Up|Down)$/.test(e.key)) { if (step([...main.querySelectorAll('.obj input:not(:disabled)')], on, e.key)) e.preventDefault(); return; }
+  if (e.metaKey && e.key == '[' || e.altKey && e.key == 'ArrowLeft' && !writing || e.key == 'Backspace' && plain && !writing) { if (goBack()) e.preventDefault(); return; }
+  if (e.key.startsWith('Arrow') && plain && !writing && !dialog.open && view == 'checkup') {
+    const row = on.closest('summary')?.parentElement;
+    if (row && (e.key == 'ArrowLeft' || e.key == 'ArrowRight')) { e.preventDefault(); row.open = e.key == 'ArrowRight'; }
+    else if (step([...main.querySelectorAll('summary, .care button')].filter(s => s.checkVisibility()), on, e.key)) e.preventDefault();
+    return;
+  }
+  if (e.key.startsWith('Arrow') && plain && !writing && !photos && !dialog.open && view == 'collection') {
+    const group = on.closest('.grid, .others, .kinds');
+    if (group) {
+      const list = [...group.querySelectorAll('button')], to = beside(list, list.indexOf(on), e.key);
+      if (to) { e.preventDefault(); to.focus(); }
+    } else if (opened && on.matches('.night summary') && (e.key != 'ArrowLeft' || on.parentElement.open)) {
+      const night = on.parentElement;
+      if (e.key == 'ArrowLeft' || e.key == 'ArrowRight') { e.preventDefault(); night.open = e.key == 'ArrowRight'; }
+      else if (step([...main.querySelectorAll('.night summary')], on, e.key)) e.preventDefault();
+    } else if (opened) { if (e.key == 'ArrowLeft') { e.preventDefault(); goBack(); } }
+    else {
+      const cards = [...main.querySelectorAll('.card:not(.ghost)')], at = cards.indexOf(on);
+      if (!cards.length) return;
+      if (e.key == 'ArrowRight' && at >= 0) { e.preventDefault(); return on.click(); }
+      if (step(cards, on, e.key)) e.preventDefault();
+    }
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key == 'o') { e.preventDefault(); view == 'library' ? chooseLibrary() : choosePhotos(); } });
 
 async function start() {

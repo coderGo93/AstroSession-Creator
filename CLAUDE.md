@@ -21,6 +21,9 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
   `nightlog.go` lee los logs del ASIAIR y de PHD2. Solo avisa. `filters.go`: nombres comunes de filtros, solo al mostrar
 - `seestar.go`: fotos del Seestar en la coleccion, nunca como destino; `notes.go`: metas y notas
   (`AstroSession notes.json`, junto a las fotos) y noches para AstroBin
+- `calibration.go`: recuerda cuando repetir bias y darks; los lee de las carpetas `Bias*` y `Dark*` junto a `Objects`
+- `checkup.go`: pestana Checkup y fechas de cuidado del equipo (`AstroSession checks.json`, junto a las fotos); `ninacheck.go`:
+  compara perfiles y plugins de N.I.N.A., solo lee. `catalog/plugins.tsv`: textos a mano, fechas con `plugins.py` antes de publicar
 - `outlook.go`: vista previa apilada de cada objeto, guardada en la computadora; `stack.go` lee y suma los lights, `align.go`
   los alinea por estrellas y `develop.go` aclara el resultado. Solo leen. `shelf` y `files` (`window.go`): la coleccion no
   espera a la lectura de fotos, pero si a una transferencia

@@ -61,7 +61,7 @@ jobs:
         with:
           go-version: '1.27.x'
       - name: The launcher of this commit, with releases that are not real
-        run: go test -run "Launcher|Eject|Awake|Night|Seestar|Goal|Filters|AstroBin|Collection" -v .
+        run: go test -run "Launcher|Eject|Awake|Night|Seestar|Goal|Filters|AstroBin|Collection|Checkup|Plugin|Calibration" -v .
       - name: Open the last release with the launcher
         shell: pwsh
         run: |

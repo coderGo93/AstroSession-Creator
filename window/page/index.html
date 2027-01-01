@@ -11,12 +11,17 @@
   <nav class="tabs" aria-label="View">
     <button id="tabT" aria-current="page">Transfer</button>
     <button id="tabC" aria-current="false">Collection</button>
+    <button id="tabK" aria-current="false">Checkup<span id="due" hidden></span></button>
   </nav>
-  <button id="root" class="link" title="Where your objects are kept"></button>
+  <div class="side">
+    <button id="root" class="link" title="Where your objects are kept"></button>
+    <button id="help" title="Keys" aria-label="Keys">?</button>
+  </div>
 </header>
 <main id="main" tabindex="-1"></main>
 <footer id="foot" hidden></footer>
 <dialog id="ask" aria-labelledby="askTitle"></dialog>
+<dialog id="keys" aria-labelledby="keysTitle"></dialog>
 <dialog id="viewer" aria-label="Photo"></dialog>
 <div id="live" class="sr" aria-live="polite"></div>
 <div class="veil" aria-hidden="true"><p>Drop it here</p></div>

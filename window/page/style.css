@@ -33,6 +33,11 @@ header, footer > *, main > * { width: 100%; max-width: 960px; margin-left: auto;
 .tabs [aria-current=page] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px var(--shade); }
 .link { border: 0; background: none; padding: 4px 0; color: var(--accent); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 #root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; color: var(--dim); font-size: 12px; text-decoration: none; }
+.side { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#help { flex: none; width: 24px; height: 24px; padding: 0; border: 1px solid var(--dash); border-radius: 50%; background: none; color: var(--dim); font-size: 12px; font-weight: 600; }
+#help:hover { border-color: var(--accent); color: var(--text); }
+#keys dl { gap: 10px 20px; margin: 20px 0; }
+kbd { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); white-space: nowrap; }
 #root:hover { text-decoration: underline; }
 
 main { position: relative; flex: 1; overflow: auto; padding: 24px 32px 32px; }
@@ -214,3 +219,31 @@ dd { margin: 0; }
 .plan .bar { margin-top: 12px; }
 .plan textarea.field { display: block; margin: 12px 0 8px; resize: vertical; }
 .bar[hidden] { display: none; }
+
+#due { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+#due[hidden] { display: none; }
+section:has(> .items:first-child) { margin-top: 20px; }
+.item { margin: 0; color: inherit; }
+.item + .item { border-top: 1px solid var(--line); }
+.item > summary { display: grid; grid-template-columns: 18px 1fr auto 8px; gap: 12px; align-items: center; width: 100%; min-height: 44px; padding: 8px 0; list-style: none; }
+.item > summary::-webkit-details-marker { display: none; }
+.item > summary::after { content: ""; width: 6px; height: 6px; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.item[open] > summary::after { transform: rotate(45deg); }
+.item > summary:hover > b { text-decoration: underline; text-underline-offset: 3px; }
+.item b { font-weight: 600; }
+.value { color: var(--dim); text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.value b { color: var(--text); }
+.value i { font-style: normal; }
+.mark { width: 18px; height: 18px; fill: none; stroke: var(--dim); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mark.ok { stroke: var(--ok); stroke-width: 2; }
+.mark.fix { stroke: var(--warn); }
+.mark.tip { stroke-width: 1.5; }
+.item > .more { max-width: 64ch; padding: 6px 0 16px 30px; }
+.more p { margin: 0 0 4px; color: var(--text); }
+.more p.bits, .more p.bits b { color: var(--dim); }
+.more .acts { margin-top: 8px; gap: 4px 20px; }
+.fold > dl { margin: 4px 0 12px; }
+.care { margin: 0 0 12px; }
+.care li { display: grid; grid-template-columns: 18px 1fr auto 80px; gap: 12px; align-items: center; padding: 8px 0; }
+.care b { font-weight: 600; color: var(--text); }
+.care button { text-align: right; }

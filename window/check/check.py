@@ -49,7 +49,8 @@ nina = home / "Local" / "NINA"
 (nina / "Profiles").mkdir()
 (nina / "Profiles" / "a.profile").write_text(
     '<Profile xmlns="http://schemas.datacontract.org/2004/07/NINA.Profile"><ImageFileSettings><FilePath>'
-    + str(photos).replace("&", "&amp;") + f"</FilePath></ImageFileSettings><LastUsed>{night:%Y-%m-%dT%H:%M:%S}</LastUsed></Profile>", "utf-8")
+    + str(photos).replace("&", "&amp;") + f"</FilePath></ImageFileSettings><LastUsed>{night:%Y-%m-%dT%H:%M:%S}</LastUsed><Name>EdgeHD8_f10</Name>"
+    "<TelescopeSettings><FocalLength>2032</FocalLength><FocalRatio>7</FocalRatio></TelescopeSettings></Profile>", "utf-8")
 content = {p.name: p.read_bytes() for p in photos.rglob("*.fits")}
 
 env = dict(os.environ, HOME=str(home), APPDATA=str(home / "Roaming"), LOCALAPPDATA=str(home / "Local"), ASTRO_DRIVE=str(reports))

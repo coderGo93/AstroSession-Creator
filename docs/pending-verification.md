@@ -14,7 +14,9 @@ Built, but not yet checked in real conditions. Remove each line once it is confi
 - [ ] Camera angle of N.I.N.A. (`ROTATOR`; only ASIAIR photos were used).
 - [ ] Pasting the copied nights in the CSV import of AstroBin.
 - [ ] Night report with a real N.I.N.A. session: the guiding needs the PHD2 log in `Logs`, and the log of N.I.N.A. is not read for the focus.
+- [ ] The keys (`?`) in the window of Windows; they were tried with real ones only on macOS.
 - [ ] Quick preview with a mono camera, and with photos of N.I.N.A. (only tested with an ASI2600MC Pro and ASIAIR).
 - [ ] macOS: the window on an Intel Mac and on macOS 12; the permission for external drives, which may be asked again after each update.
 - [ ] macOS: closing with the red button during a transfer (only the quit and close commands were tested).
 - [ ] Opening Finder or Explorer with "Open folder".
+- [ ] Checkup on the computer with the real N.I.N.A.: its profiles, its plugins and the darks of PHD2 (the names come from their source code; only made-up files were used).

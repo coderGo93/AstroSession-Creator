@@ -447,6 +447,9 @@ func showCollection(places []place) {
 	if unreadable > 0 {
 		showWarning("%d photos could not be read and are not in the totals", unreadable)
 	}
+	for _, r := range reminders(all, readCalibration(places, time.Local), time.Now()) {
+		showWarning("%s", r.Text)
+	}
 	fmt.Println()
 }
 

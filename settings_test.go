@@ -24,7 +24,7 @@ func TestEquipmentAndSubs(t *testing.T) {
 	}{
 		{"equipment", equipment(all), "ASIAIR, ASI2600MC Pro, ZWO AM5N, 1468 mm"},
 		{"subs", subs(all), "2 × 180s, 1 × 90s, gain 100, -5 °C"},
-		{"two telescopes", equipment(append(all, shot("60.", "250", "100"))), "ASIAIR, ASI2600MC Pro, ZWO AM5N, 250 to 1470 mm"},
+		{"two telescopes", equipment(append(all, shot("60.", "250", "100"))), "ASIAIR, ASI2600MC Pro, ZWO AM5N, 250 mm and 1468 mm"},
 		{"nothing known", equipment([]settings{settingsFrom(nil)}), ""},
 		{"nothing known", subs([]settings{settingsFrom(nil)}), "1 × unknown exposure"},
 	} {

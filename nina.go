@@ -1,18 +1,55 @@
 package main
 
 import (
-	"encoding/xml"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
 // ninaProfile is what matters of a profile of N.I.N.A., a file written by its
 // Profile.cs and ImageFileSettings.cs.
 type ninaProfile struct {
-	LastUsed string `xml:"LastUsed"` // ISO 8601, so it sorts as text
-	Folder   string `xml:"ImageFileSettings>FilePath"`
+	Name        string `xml:"Name"`
+	LastUsed    string `xml:"LastUsed"` // ISO 8601, so it sorts as text
+	Folder      string `xml:"ImageFileSettings>FilePath"`
+	Format      string `xml:"ImageFileSettings>FileType"`
+	Compression string `xml:"ImageFileSettings>FITSCompressionType"`
+
+	Camera string `xml:"CameraSettings>Id"`
+	Gain   string `xml:"CameraSettings>Gain"`
+	Offset string `xml:"CameraSettings>Offset"`
+
+	Focal string `xml:"TelescopeSettings>FocalLength"`
+	Ratio string `xml:"TelescopeSettings>FocalRatio"`
+
+	Filters []struct {
+		Name   string `xml:"_name"`
+		Offset string `xml:"_focusOffset"`
+	} `xml:"FilterWheelSettings>FilterWheelFilters>FilterInfo"`
+
+	UseOffsets  string `xml:"FocuserSettings>UseFilterWheelOffsets"`
+	Backlash    string `xml:"FocuserSettings>BacklashCompensationModel"`
+	BacklashIn  string `xml:"FocuserSettings>BacklashIn"`
+	BacklashOut string `xml:"FocuserSettings>BacklashOut"`
+
+	Solver   string `xml:"PlateSolveSettings>PlateSolverType"`
+	ASTAP    string `xml:"PlateSolveSettings>ASTAPLocation"`
+	Attempts string `xml:"PlateSolveSettings>NumberOfAttempts"`
+
+	Latitude  string `xml:"AstrometrySettings>Latitude"`
+	Longitude string `xml:"AstrometrySettings>Longitude"`
+	Horizon   string `xml:"AstrometrySettings>HorizonFilePath"`
+
+	Recenter       string `xml:"MeridianFlipSettings>Recenter"`
+	FocusAfterFlip string `xml:"MeridianFlipSettings>AutoFocusAfterFlip"`
+	SideOfPier     string `xml:"MeridianFlipSettings>UseSideOfPier"`
+
+	Dither   string `xml:"GuiderSettings>DitherPixels"`
+	DitherRA string `xml:"GuiderSettings>DitherRAOnly"`
+
+	Plugged struct {
+		Inner string `xml:",innerxml"`
+	} `xml:"ApplicationSettings>SelectedPluggableBehaviors"`
 }
 
 // ninaData is the folder where N.I.N.A. keeps its profiles and logs, or "" if
@@ -33,15 +70,7 @@ func findNINA() []string {
 	if data == "" {
 		return nil
 	}
-	files, _ := filepath.Glob(filepath.Join(data, "Profiles", "*.profile"))
-	var profiles []ninaProfile
-	for _, file := range files {
-		var p ninaProfile
-		if text, err := os.ReadFile(file); err == nil && xml.Unmarshal(text, &p) == nil {
-			profiles = append(profiles, p)
-		}
-	}
-	sort.SliceStable(profiles, func(i, j int) bool { return profiles[i].LastUsed > profiles[j].LastUsed })
+	profiles, _ := readProfiles(data)
 	var folders []string
 	seen := make(map[string]bool)
 	for _, p := range profiles {

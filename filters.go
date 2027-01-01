@@ -12,14 +12,15 @@ import (
 var commonFilters = func() map[string]string {
 	all := make(map[string]string)
 	for name, others := range map[string]string{
-		"L":    "l lum luminance",
-		"R":    "r red",
-		"G":    "g green",
-		"B":    "b blue",
-		"Ha":   "h ha halpha hydrogenalpha",
-		"OIII": "o o3 oiii oxygeniii",
-		"SII":  "s s2 sii sulfurii sulphurii",
-		"HaO3": "hao3 haoiii ho3 hoiii halphaoiii halphao3",
+		"L":       "l lum luminance",
+		"R":       "r red",
+		"G":       "g green",
+		"B":       "b blue",
+		"Ha":      "h ha halpha hydrogenalpha",
+		"OIII":    "o o3 oiii oxygeniii",
+		"SII":     "s s2 sii sulfurii sulphurii",
+		"SIIOIII": "siioiii siio3 s2oiii s2o3",
+		"HaO3":    "hao3 haoiii ho3 hoiii halphaoiii halphao3",
 	} {
 		for _, other := range strings.Fields(others) {
 			all[other] = name

@@ -65,10 +65,13 @@ func (w *Window) Judge(night string) error                      { return w.desk.
 func (w *Window) Note(object string, goal float64, text string) error {
 	return w.desk.Note(object, goal, text)
 }
-func (w *Window) Copy(text string) bool  { return w.app.Clipboard.SetText(text) }
-func (w *Window) StopJudging()           { w.desk.judging.halt() }
-func (w *Window) Show(path string) error { return w.desk.Show(path) }
-func (w *Window) Quit()                  { w.app.Quit() }
+func (w *Window) Checkup() (Checkup, error)        { return w.desk.Checkup() }
+func (w *Window) Done(id, day string) error        { return w.desk.Done(id, day) }
+func (w *Window) Ignore(key string, on bool) error { return w.desk.Ignore(key, on) }
+func (w *Window) Copy(text string) bool            { return w.app.Clipboard.SetText(text) }
+func (w *Window) StopJudging()                     { w.desk.judging.halt() }
+func (w *Window) Show(path string) error           { return w.desk.Show(path) }
+func (w *Window) Quit()                            { w.app.Quit() }
 
 // Choose opens the dialog of the system for the photos, logs or library; ""
 // means canceled.
@@ -193,6 +196,7 @@ func openWindow() bool {
 	if w.app.Env.IsDarkMode() { // what is seen until the page is ready
 		options.BackgroundColour = application.NewRGB(15, 19, 27)
 	}
+	options.Mac.WebviewPreferences.TabFocusesLinks.Set(true) // or Tab skips the buttons
 	adjustWindow(&options)
 	w.view = w.app.Window.NewWithOptions(options)
 	w.view.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

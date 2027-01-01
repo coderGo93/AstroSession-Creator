@@ -31,6 +31,7 @@ type desk struct {
 	judging   task
 	nightsMu  sync.Mutex
 	nightJobs map[string]nightJob
+	known     known // for the checkup; with nightsMu
 	asiair    finder
 	// The collection is looked at while photos are read, so it does not use mu.
 	shelf   atomic.Pointer[library] // where the objects are
@@ -953,6 +954,7 @@ type Kept struct {
 // Setup is a program and camera with which an object was photographed.
 type Setup struct {
 	Gear, Guide string
+	Scales      string // focal lengths, if they are different
 	With, Hours string // the program and camera of its folder, and what it has
 	Seconds     float64
 	Nights      int
@@ -977,6 +979,7 @@ type Collection struct {
 	Lights      int
 	Unreadable  int
 	Problem     string // with the notes
+	Calibration []Reminder
 	Objects     []Kept
 }
 
@@ -1011,6 +1014,8 @@ func (d *desk) Collection() (Collection, error) {
 		return c, err
 	}
 	c.Unreadable = unreadable
+	sets := readCalibration(places, d.now().Location())
+	c.Calibration = reminders(all, sets, d.now())
 	longest, sum := 1.0, 0.0
 	for _, o := range all {
 		sum += o.hours()
@@ -1040,6 +1045,9 @@ func (d *desk) Collection() (Collection, error) {
 			setup.Hours, setup.Nights = formatHours(setup.Seconds), len(seen)
 			if guides := mostUsed(p.lights(anyFilter), func(s settings) string { return cameraFolder(s.Guide) }); len(guides) > 0 {
 				setup.Guide = strings.Join(guides, " and ")
+			}
+			if scales := focals(p.lights(anyFilter)); len(scales) > 1 {
+				setup.Scales = strings.Join(scales, " and ")
 			}
 			if a := angles[p.Place]; a > 0 {
 				setup.Angle = spokenAngle(a)
@@ -1108,6 +1116,7 @@ func (d *desk) Collection() (Collection, error) {
 	c.Hours = formatHours(sum)
 	d.nightsMu.Lock()
 	d.nightJobs = nightJobs
+	d.known = known{lib.Root, c.Calibration, sets, photoFilters(all)}
 	d.nightsMu.Unlock()
 	d.outlooks.mu.Lock()
 	d.outlooks.jobs = jobs

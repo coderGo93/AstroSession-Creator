@@ -1,0 +1,135 @@
+# N.I.N.A. plugins on 2026-12-31	updated	group	only for	what it does
+10 Micron Tools	2026-08-21		10Micron mounts	Builds the pointing model.
+2-Point Polar Alignment	2026-11-22	polar		Aligns the mount with two photos.
+Add To CPWI Alignment Model	2025-08-17		Celestron mounts with CPWI	Adds points to its alignment.
+Advanced API	2026-12-13			Lets other apps talk to N.I.N.A.
+AI Assistant	2026-10-31	ai		Answers questions about your equipment.
+AI Weather	2026-11-15			Watches the clouds with an all-sky camera.
+Alpaca	2026-01-22			Shares your equipment with other programs.
+Anti-Solar Target	2026-12-29			Points opposite the Sun.
+ARIS	2026-07-27	remote		N.I.N.A. from its app.
+ASA Tools	2026-08-18		ASA mounts	Builds the pointing model.
+ASG Electronically Assisted Tilt	2026-03-27		the ASG tilt device	Corrects the tilt of the sensor.
+Asterion Solver	2026-11-15			Finds where a photo points, very fast.
+Astraeus	2026-12-28	remote		Remote control and storage, with its service.
+Astral Warden Beacon	2026-09-25		Astral Warden	Sends it the state of N.I.N.A.
+Astro Coverage Planner (ACP)	2026-09-05			Receives targets from that planner.
+Astro HTTP API	2024-12-07		astroapp.io	Lets it talk to N.I.N.A.
+Astro PM	2026-12-29	planner		Photographs the projects of its service.
+Astro-Physics Tools	2026-09-24		Astro-Physics mounts	Tools for APCC.
+AstroColibri	2025-11-14			Warns of events such as novae.
+ASTROLoger Connector	2026-12-29		ASTROLoger	Sends it your sessions.
+AstroManager	2026-05-11		AstroManager	Uses its targets.
+Astromechanics Aperture Control	2025-08-29		Canon lenses	Changes the aperture.
+AstroRig	2026-11-29			Keeps a list of your equipment.
+Astrovault	2026-08-05		Astrovault	Uploads your photos to it.
+Autofocus Report Analysis	2026-08-09			Says how the focus moves with the temperature.
+Autoguider Assistant	2026-12-29			Opens and closes the guiding program.
+BahtiFocus	2024-08-02			Reads a Bahtinov mask.
+Beginner Mode	2026-12-28			A simpler window, step by step.
+Benchmark	2026-07-20			Measures how fast the computer is.
+Bortle	2026-11-26		Bortle	Sends it your photos.
+Chatstronomy	2026-12-09	notices		Control from Discord or Matrix.
+Clear-O-Meter	2026-12-09			Starts and stops with the clouds.
+Click To Center	2025-12-16			Centers the point you click.
+Collimation Helper for SkyWave	2026-05-27		SkyWave	Takes the photos to collimate with it.
+Connector	2026-09-27			Connects the equipment in a sequence.
+CPU\GPU Computing for NINA	2026-04-09			Makes N.I.N.A. faster.
+DeepSkyLog	2026-12-13		DeepSkyLog	Sends it your sessions.
+Device Actions and Commands	2025-09-11			Special commands of your drivers.
+dimiastro	2026-12-09		dimiastro.com	Brings the targets planned there.
+Discord Alert	2023-11-23	notices		Warnings in Discord.
+Discord Notification	2025-12-28	notices		Warnings and photos in Discord.
+Dither Statistics	2026-11-24			Shows how the dither goes.
+DynamicSequencer	2025-07-09	planner		Chooses what to photograph.
+ExoPlanets	2026-05-18			Exoplanets and variable stars.
+Exposure Calculator	2025-06-04			Suggests how long each photo lasts.
+FasterFlats	2025-11-14			Takes the flats faster.
+Filter Offset Calculator	2024-01-10			Measures the focus of each filter.
+Flat Epoch	2026-12-09	flats		Takes the flats that your lights need.
+Flexure Compensator	2026-02-23			Corrects a drift that guiding does not see.
+GNS Plugin	2026-11-01		GoodNight System	Warns you if something stops.
+Ground Station	2026-11-30	notices		Tells your phone if something fails.
+GS.Point3DNina	2026-11-24	view3d		Shows the mount in 3D.
+GuidingAnalyzer	2026-11-15			Explains how the guiding went.
+Hocus Focus	2026-10-16			Better focus, and it shows if the camera is tilted.
+Home Assistant	2026-06-22		Home Assistant	Uses its devices.
+Horizon Creator	2026-01-28	horizon		Draws your horizon with the telescope.
+Horizon Studio	2026-07-30	horizon		Draws your horizon in daylight.
+InfluxDB Exporter	2025-10-26		InfluxDB	Sends it data.
+Inject Autofocus	2024-10-02			Focuses when you ask, in a sequence.
+Instruction Math	2023-04-10			Math in the sequences.
+Lens AF	2026-07-10		Canon or Nikon lenses	Focuses the lens.
+Lightbucket	2024-08-17		Lightbucket	Sends it your sessions.
+Livestack	2026-12-18	stack		Shows the stacked photo while you capture.
+Log Viewer	2026-08-25			Reads the logs of N.I.N.A.
+LumixCamera	2026-12-13		Lumix cameras	Connects them.
+Manual Focuser	2026-10-18		telescopes without a motor focuser	Helps to focus by hand.
+ManualRotatorOAG	2024-10-04			Guides you to turn the camera by hand.
+Maximum Horizon	2026-05-23			Avoids what is above, such as a roof.
+Moon Angle	2026-01-15			Waits until the Moon is far.
+Mosaic Planner Bridge	2026-12-13			Receives mosaics from that planner.
+Multi-Filter Sky Flats	2026-12-24	flats		Sky flats of several filters.
+NEOCP Helper	2026-04-03			Newly found asteroids.
+Night Summary	2026-12-28	summary		Sends you how the night went.
+NightSage	2026-11-17	ai		Suggests targets.
+Nikon Ekrynox SDK	2026-03-06		Nikon cameras	Connects them.
+NINA.Luckyimaging	2026-01-04			Many very short photos.
+NSTN	2026-11-26			Chooses the filter by how dark the sky is.
+Observatory Planner	2026-12-28	planner		Runs all the nights by itself.
+OM System Camera	2026-11-04		Olympus cameras	Connects them.
+OnStepX Tools	2026-08-20		OnStepX mounts	Sets them up.
+Open Planetarium	2026-12-18			Opens your planetarium with N.I.N.A.
+OpenCode	2026-10-16	ai		Answers questions about your equipment.
+Orbitals	2026-12-31	comets		Follows comets and asteroids.
+Orbuculum	2025-06-04			Conditions about the next target.
+Pentax Camera and Focuser Driver	2026-10-18		Pentax cameras	Connects them.
+Pentax Vintage Camera Driver	2026-08-05		Pentax cameras	Connects them.
+Perihelion	2026-11-06	comets		Follows comets and asteroids.
+Phd2 Tools	2025-11-12			More control of PHD2 in the sequences.
+PixInsight Tools	2025-06-04	stack		Stacks with PixInsight while you capture.
+PlanAstro	2026-12-24		PlanAstro	Brings the targets planned there.
+PlaneWave Tools	2026-05-14		PlaneWave telescopes	Controls them.
+PlateSolvePlus	2026-02-15			Centers with another camera.
+Point3D	2024-12-26	view3d		Shows the telescope in 3D.
+Polar Align Live	2026-10-24	polar		Aligns the mount and shows it live.
+Powerups Migration Bridge	2026-12-24		N.I.N.A. 3.3	Moves old sequences from Powerups.
+Prometheus Exporter	2026-12-28		Prometheus	Sends it data.
+Python Scripting	2026-12-14			Runs Python.
+QualitySessionMeter	2026-12-28			Says which photos are good while you capture.
+Quick Actions	2026-05-10			Buttons for what you do often.
+Remote Copy	2025-03-13			Copies each photo to another place.
+RGB HFR Analyzer	2026-10-31			How sharp each color is, in color cameras.
+RTSP Client	2025-09-21		network cameras	Shows their video.
+RTSP Timelapse Control	2026-08-17		network cameras	Makes a timelapse.
+Scope Control	2025-06-04			Moves the mount by hand.
+Sequencer+	2026-12-17			Conditions and functions in the sequences.
+Session Metadata	2026-11-06	summary		Saves a file with the data of the night.
+SGP Server Emulation	2025-06-04		programs made for SGP	Lets them use N.I.N.A.
+Shutdown PC	2026-01-14			Turns off the computer at the end.
+Site Switcher	2026-11-26	sites		Changes your location.
+Sites Plugin	2024-03-18	sites		Changes your location.
+SkyFlats	2025-11-02		a sky meter (SQM)	Sky flats.
+Smart Calibration Frames	2026-10-04	flats		Flats, bias and darks of each filter.
+Smart Filters	2025-05-15			Suggests how many photos of each filter.
+Smart Plug Control	2026-09-06		Kasa and Tapo plugs	Turns them on and off.
+Solve Every Light	2025-12-01			Writes in each photo where it points.
+Sony Camera Plugin	2025-12-12		Sony cameras	Connects them.
+Sony CrSDK Camera Plugin for N.I.N.A.	2026-11-22		Sony cameras	Connects them.
+SpeckleInterferometry	2026-10-13			Double stars.
+Star Sentinel	2026-07-16			Stops if the stars disappear.
+StarMessenger	2026-11-05	notices		Messages about the session.
+Starting Sequence Number	2023-04-10			Chooses the number of the first photo.
+Subframes.io	2026-09-03		Subframes.io	Sends it your sessions.
+Synchronization	2026-09-08		several cameras at once	Makes them wait for each other.
+Target Planning	2026-06-25			Helps to choose dates for a target.
+Target Scheduler	2026-11-05	planner		Chooses what to photograph each night.
+Target Scheduler Discord	2026-11-17		Target Scheduler	Its progress in Discord.
+The Night Manager	2026-12-31	remote		Follows the night from the phone.
+Three Point Polar Alignment	2026-12-13	polar		Aligns the mount without seeing Polaris.
+Tonight's Best	2026-09-05			Suggests what to photograph tonight.
+Touch 'N' Stars	2026-11-28	remote		N.I.N.A. from the phone.
+Unphased Nights	2026-12-31			When the Moon does not bother a target.
+WandererBoxUltimate Plugin	2025-11-28		WandererBox	Controls it.
+Web Session History Viewer	2026-10-29	summary		Shows the night in a browser.
+Sequencer Powerups			N.I.N.A. 3.2 and older	Conditions in the sequences. 3.3 has them built in.
