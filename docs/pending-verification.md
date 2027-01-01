@@ -12,6 +12,8 @@ Built, but not yet checked in real conditions. Remove each line once it is confi
 - [ ] Windows: dragging a folder to the window, sharpness on high-density screens, and the SmartScreen warning (each release opens the window on a GitHub Windows and transfers fake photos).
 - [ ] Windows: ejecting a real USB drive, also through MacDrive, and that the computer stays awake (on GitHub only the script runs, without a drive).
 - [ ] Camera angle of N.I.N.A. (`ROTATOR`; only ASIAIR photos were used).
+- [ ] Pasting the copied nights in the CSV import of AstroBin.
+- [ ] Night report with a real N.I.N.A. session: the guiding needs the PHD2 log in `Logs`, and the log of N.I.N.A. is not read for the focus.
 - [ ] Quick preview with a mono camera, and with photos of N.I.N.A. (only tested with an ASI2600MC Pro and ASIAIR).
 - [ ] macOS: the window on an Intel Mac and on macOS 12; the permission for external drives, which may be asked again after each update.
 - [ ] macOS: closing with the red button during a transfer (only the quit and close commands were tested).

@@ -17,6 +17,11 @@ const (
 
 // findStars returns the brightest stars of a plane, the brightest first.
 func findStars(p []float32, w, h int) []star {
+	found := allStars(p, w, h)
+	return found[:min(len(found), keptStars)]
+}
+
+func allStars(p []float32, w, h int) []star {
 	_, noise := middle(p)
 	const edge = 10
 	var found []star
@@ -38,7 +43,7 @@ func findStars(p []float32, w, h int) []star {
 		}
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].flux > found[j].flux })
-	return found[:min(len(found), keptStars)]
+	return found
 }
 
 // isStar is true for the highest point of something wider than a hot pixel.

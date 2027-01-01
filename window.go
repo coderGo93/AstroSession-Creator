@@ -27,6 +27,10 @@ type desk struct {
 	outlooks  outlooks
 	onOutlook func(OutlookStep)
 	onCollect func(files int)
+	onNight   func(NightReport)
+	judging   task
+	nightsMu  sync.Mutex
+	nightJobs map[string]nightJob
 	asiair    finder
 	// The collection is looked at while photos are read, so it does not use mu.
 	shelf   atomic.Pointer[library] // where the objects are
@@ -59,7 +63,7 @@ type item struct {
 
 // newDesk makes the window the screen of the program.
 func newDesk(start, memoryFile string, now func() time.Time, answer func(prompt) (string, bool)) *desk {
-	d := &desk{start: start, now: now, memory: loadMemory(memoryFile), talk: &dialog{answer: answer}, onOutlook: func(OutlookStep) {}, onCollect: func(int) {}}
+	d := &desk{start: start, now: now, memory: loadMemory(memoryFile), talk: &dialog{answer: answer}, onOutlook: func(OutlookStep) {}, onCollect: func(int) {}, onNight: func(NightReport) {}}
 	d.talk.forget()
 	screen = d.talk
 	return d
@@ -802,7 +806,7 @@ type Result struct {
 // Transfer moves the chosen objects one after another, and stops at the first
 // one with a problem.
 func (d *desk) Transfer(chosen []int) (Result, error) {
-	d.StopPreview()
+	d.StopReading()
 	d.files.Lock()
 	defer d.files.Unlock()
 	d.mu.Lock()
@@ -879,7 +883,7 @@ func (d *desk) Transfer(chosen []int) (Result, error) {
 // Eject ejects the drives of the objects and the photos once the program is
 // closed, which has to be done next.
 func (d *desk) Eject() error {
-	d.StopPreview()
+	d.StopReading()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return ejectAfterClosing(externalDrives(append([]string{d.lib.Root}, d.sources...)))
@@ -936,6 +940,10 @@ type Kept struct {
 	NoFlats           []string
 	Rejected          int
 	New               int      // nights after the last finished picture
+	Renamed           []string // filters with several names
+	Goal              float64  // hours
+	Note, AstroBin    string
+	Foldered          int      // nights with their own folder
 	Mixed             []string // nights that PixInsight would take as the same
 	Folders           []string
 	Pictures          []Picture
@@ -945,11 +953,15 @@ type Kept struct {
 // Setup is a program and camera with which an object was photographed.
 type Setup struct {
 	Gear, Guide string
+	With, Hours string // the program and camera of its folder, and what it has
+	Seconds     float64
+	Nights      int
 	Angle       string // of the camera, to repeat it
 	Filters     []Amount
 }
 
 type KeptNight struct {
+	Key                                  string // to ask for its photos
 	When, Place, Hours, From, To, Folder string
 	Filters                              []Amount
 	Flats, Logs, Rejected                int
@@ -964,6 +976,7 @@ type Collection struct {
 	Root, Hours string
 	Lights      int
 	Unreadable  int
+	Problem     string // with the notes
 	Objects     []Kept
 }
 
@@ -979,9 +992,14 @@ func (d *desk) Collection() (Collection, error) {
 	if err := isConnected(lib.Root, true); err != nil && isConnected(lib.Root, false) != nil {
 		return c, err
 	}
-	places, err := lib.places()
+	places, err := lib.collectionPlaces()
 	if err != nil {
 		return c, err
+	}
+	nightJobs := make(map[string]nightJob)
+	notes, err := readNotes(lib.Root)
+	if err != nil {
+		c.Problem = err.Error()
 	}
 	jobs := make(map[string]outlookJob)
 	all, unreadable, err := readCollection(places, d.now().Location(), func(files int) {
@@ -1006,10 +1024,20 @@ func (d *desk) Collection() (Collection, error) {
 		k := Kept{Name: o.Name, Seconds: o.hours(), Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats, Rejected: o.Rejected}
 		nights := o.eachNight()
 		angles := mainAngles(nights)
-		k.New, k.Mixed = sinceFinal(o.Places, nights), sameNumber(nights)
+		n := notes[objectKey(o.Name)]
+		k.Goal, k.Note, k.AstroBin = n.Goal, n.Text, astroBin(nights)
+		k.New, k.Mixed, k.Renamed = sinceFinal(o.Places, nights), sameNumber(nights), renamedFilters(o.Places)
 		for _, p := range o.Places {
 			c.Lights += p.Lights
-			setup := Setup{Gear: p.gear()}
+			setup := Setup{Gear: p.gear(), With: p.with()}
+			seen := make(map[time.Time]bool)
+			for _, s := range p.Shots {
+				if !s.Flat {
+					seen[s.Night] = true
+					setup.Seconds += s.How.Exposure
+				}
+			}
+			setup.Hours, setup.Nights = formatHours(setup.Seconds), len(seen)
 			if guides := mostUsed(p.lights(anyFilter), func(s settings) string { return cameraFolder(s.Guide) }); len(guides) > 0 {
 				setup.Guide = strings.Join(guides, " and ")
 			}
@@ -1017,13 +1045,16 @@ func (d *desk) Collection() (Collection, error) {
 				setup.Angle = spokenAngle(a)
 			}
 			for _, name := range p.filters() {
-				setup.Filters = append(setup.Filters, Amount{Name: filterName(name), Time: formatHours(p.Time[name]), Fraction: p.Time[name] / longest, How: subs(p.lights(name))})
+				setup.Filters = append(setup.Filters, Amount{Name: commonFilter(name), Time: formatHours(p.Time[name]), Fraction: p.Time[name] / longest, How: subs(p.lights(name))})
 			}
 			k.Setups = append(k.Setups, setup)
 		}
 		for _, p := range o.Places {
 			k.Folders = append(k.Folders, p.Dir)
 			pictures := finalPictures(p.Dir)
+			for _, dir := range p.Pictures {
+				pictures = append(pictures, picturesIn(dir)...)
+			}
 			d.gallery.offer(pictures)
 			for _, pic := range pictures {
 				k.Pictures = append(k.Pictures, Picture(pic))
@@ -1032,6 +1063,21 @@ func (d *desk) Collection() (Collection, error) {
 		k.Preview = d.outlook(o, lib.Root, jobs)
 		for _, n := range nights {
 			night := KeptNight{When: nightLabel(n.Night), Folder: n.Dir, Flats: n.Flats, Logs: n.Logs, Rejected: n.Discarded}
+			night.Key = n.Dir
+			if n.Place == programSeestar {
+				night.Key += "|" + n.Night.Format(time.DateOnly) // a folder has several nights
+			} else {
+				k.Foldered++
+			}
+			job := nightJob{dir: n.Dir, rejected: n.Rejected}
+			for _, s := range n.Shots {
+				if s.Flat {
+					job.flats = append(job.flats, s)
+				} else {
+					job.lights = append(job.lights, s)
+				}
+			}
+			nightJobs[night.Key] = job
 			if a := middleAngle(n.all()); a > 0 {
 				night.Angle = spokenAngle(a)
 				if off := turned(a, angles[n.Place]); off >= turnedFrom {
@@ -1051,7 +1097,7 @@ func (d *desk) Collection() (Collection, error) {
 					seconds += s.Exposure
 				}
 				total += seconds
-				night.Filters = append(night.Filters, Amount{Name: filterName(name), Time: formatHours(seconds), Count: len(lights), How: subs(lights)})
+				night.Filters = append(night.Filters, Amount{Name: commonFilter(name), Time: formatHours(seconds), Count: len(lights), How: subs(lights)})
 			}
 			sort.Slice(night.Filters, func(i, j int) bool { return night.Filters[i].Name < night.Filters[j].Name })
 			night.Hours = formatHours(total)
@@ -1060,6 +1106,9 @@ func (d *desk) Collection() (Collection, error) {
 		c.Objects = append(c.Objects, k)
 	}
 	c.Hours = formatHours(sum)
+	d.nightsMu.Lock()
+	d.nightJobs = nightJobs
+	d.nightsMu.Unlock()
 	d.outlooks.mu.Lock()
 	d.outlooks.jobs = jobs
 	d.outlooks.mu.Unlock()

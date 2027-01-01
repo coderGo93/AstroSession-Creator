@@ -17,6 +17,10 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
   noche; solo leen. `walkPhotos` (`scan.go`) lee varios encabezados a la vez sin cambiar el orden
 - `angle.go`: angulo de la camara (uno y su opuesto son iguales); `awake_*.go`: la computadora no se duerme mientras
   `carryOut` trabaja; `eject*.go`: expulsa los discos despues de cerrar, porque la app corre desde el disco
+- `nights.go`: como estuvo cada noche y que fotos revisar, comparadas solo con las de su noche; `judge.go` mide cada foto y
+  `nightlog.go` lee los logs del ASIAIR y de PHD2. Solo avisa. `filters.go`: nombres comunes de filtros, solo al mostrar
+- `seestar.go`: fotos del Seestar en la coleccion, nunca como destino; `notes.go`: metas y notas
+  (`AstroSession notes.json`, junto a las fotos) y noches para AstroBin
 - `outlook.go`: vista previa apilada de cada objeto, guardada en la computadora; `stack.go` lee y suma los lights, `align.go`
   los alinea por estrellas y `develop.go` aclara el resultado. Solo leen. `shelf` y `files` (`window.go`): la coleccion no
   espera a la lectura de fotos, pero si a una transferencia

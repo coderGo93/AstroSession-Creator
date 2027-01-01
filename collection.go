@@ -31,6 +31,8 @@ type placeTotal struct {
 	Shots  []shot
 	Dir    string // folder of the object
 	Extra  map[time.Time]nightExtra
+	// Folders with the pictures that the Seestar made.
+	Pictures []string
 }
 
 // shot is a photo of the collection.
@@ -61,6 +63,15 @@ func (p placeTotal) gear() string {
 		return with
 	}
 	return p.Place
+}
+
+// with names the folder where the photos are: "ASIAIR, ASI2600MC Pro".
+func (p placeTotal) with() string {
+	program, camera, _ := strings.Cut(filepath.ToSlash(p.Place), "/")
+	if camera == "" {
+		return programName(program)
+	}
+	return programName(program) + ", " + camera
 }
 
 // filters returns the filters, the one with more time first.
@@ -94,9 +105,12 @@ type keptNight struct {
 	First, Last            time.Time // zero when unknown
 	Lights                 map[string][]settings
 	Flats, Logs, Discarded int
+	Shots                  []shot
+	Rejected               []string // only of the Seestar
 }
 
 func (n *keptNight) add(s shot) {
+	n.Shots = append(n.Shots, s)
 	if s.Flat {
 		n.Flats++
 		return
@@ -121,7 +135,7 @@ func (c collected) eachNight() (nights []*keptNight) {
 			n := in[s.Night]
 			if n == nil {
 				extra := p.Extra[s.Night]
-				n = &keptNight{Night: s.Night, Place: p.Place, Dir: extra.Dir, Logs: extra.Logs, Discarded: c.RejectedIn[filepath.Join(p.Place, nightLabel(s.Night))], Lights: make(map[string][]settings)}
+				n = &keptNight{Night: s.Night, Place: p.Place, Dir: extra.Dir, Logs: extra.Logs, Rejected: extra.Rejected, Discarded: c.RejectedIn[filepath.Join(p.Place, nightLabel(s.Night))], Lights: make(map[string][]settings)}
 				in[s.Night] = n
 				nights = append(nights, n)
 			}
@@ -159,6 +173,9 @@ func mainAngles(nights []*keptNight) map[string]float64 {
 func sameNumber(nights []*keptNight) (mixed []string) {
 	months := make(map[int][]string)
 	for _, n := range nights {
+		if n.Place == programSeestar {
+			continue // without night folders
+		}
 		day := folderDate(n.Night)
 		if month := day.Format("January 2006"); !slices.Contains(months[day.Day()], month) {
 			months[day.Day()] = append(months[day.Day()], month)
@@ -199,8 +216,9 @@ func sinceFinal(places []placeTotal, nights []*keptNight) int {
 
 // nightExtra is what a night has besides photos.
 type nightExtra struct {
-	Dir  string
-	Logs int
+	Dir      string
+	Logs     int
+	Rejected []string
 }
 
 type nightPhotos struct {
@@ -215,7 +233,46 @@ func readCollection(places []place, loc *time.Location, progress func(files int)
 	nightsOf := make(map[string]map[time.Time]bool)
 	rejected := make(map[string]map[string]int)
 	files := 0
+	// add puts together what is in several places.
+	add := func(name string, total placeTotal) *collected {
+		key := objectKey(name)
+		c := byKey[key]
+		if c == nil {
+			c = &collected{Name: name}
+			byKey[key] = c
+			nightsOf[key] = make(map[time.Time]bool)
+		}
+		c.Places = append(c.Places, total)
+		for _, s := range total.Shots {
+			nightsOf[key][s.Night] = true
+			if s.Night.After(c.Last) {
+				c.Last = s.Night
+			}
+		}
+		return c
+	}
 	for _, p := range places {
+		if p.Program == programSeestar {
+			objects, err := readSeestar(p, loc, func() { files++; progress(files) }, func() { unreadable++ })
+			if err != nil {
+				return nil, 0, err
+			}
+			for _, o := range objects {
+				if len(o.total.Shots) == 0 {
+					continue
+				}
+				add(o.name, o.total)
+				for night, extra := range o.total.Extra {
+					if key := objectKey(o.name); len(extra.Rejected) > 0 {
+						if rejected[key] == nil {
+							rejected[key] = make(map[string]int)
+						}
+						rejected[key][filepath.Join(p.String(), nightLabel(night))] += len(extra.Rejected)
+					}
+				}
+			}
+			continue
+		}
 		names, err := visibleFolders(p.Dir)
 		if err != nil {
 			return nil, 0, err
@@ -282,24 +339,13 @@ func readCollection(places []place, loc *time.Location, progress func(files int)
 			if len(nights) == 0 {
 				continue
 			}
-			key := objectKey(name)
-			c := byKey[key]
-			if c == nil {
-				c = &collected{Name: name}
-				byKey[key] = c
-				nightsOf[key] = make(map[time.Time]bool)
-			}
-			c.Places = append(c.Places, total)
+			c := add(name, total)
 			var dates []time.Time
 			for night := range nights {
 				dates = append(dates, night)
 			}
 			sort.Slice(dates, func(i, j int) bool { return dates[i].After(dates[j]) })
 			for _, night := range dates {
-				nightsOf[key][night] = true
-				if night.After(c.Last) {
-					c.Last = night
-				}
 				if missing := missingFlats(nights[night].lights, nights[night].flats); len(missing) > 0 {
 					c.NoFlats = append(c.NoFlats, nightLabel(night)+": "+strings.Join(missing, ", "))
 				}

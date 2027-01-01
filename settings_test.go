@@ -63,7 +63,7 @@ func TestWindowCollectionDetails(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	o := c.Objects[0]
-	if want := []Setup{{Gear: "ASIAIR, ASI2600MC Pro", Guide: "ASI174MM Mini", Filters: []Amount{
+	if want := []Setup{{Gear: "ASIAIR, ASI2600MC Pro", Guide: "ASI174MM Mini", With: "ASIAIR, ASI2600MC Pro", Hours: "11m", Seconds: 660, Nights: 2, Filters: []Amount{
 		{Name: "RGB", Time: "6m", How: "2 × 180s, gain 100", Fraction: 1},
 		{Name: "unknown filter", Time: "5m", How: "1 × 300s, gain 100", Fraction: 300.0 / 360},
 	}}}; !reflect.DeepEqual(o.Setups, want) {
@@ -72,8 +72,8 @@ func TestWindowCollectionDetails(t *testing.T) {
 	dir := filepath.Join(d.root, filepath.FromSlash(asiair+"M101"))
 	night := func(day string) string { return filepath.Join(dir, "2026", "Mar", day) }
 	if want := []KeptNight{
-		{When: "Night_19 Mar 2026, 18 to 19", Hours: "5m", Folder: night("Night_19"), Filters: []Amount{{Name: "unknown filter", Time: "5m", Count: 1, How: "1 × 300s, gain 100"}}},
-		{When: "Night_17 Mar 2026, 16 to 17", Hours: "6m", From: "22:00", To: "23:03", Folder: night("Night_17"), Flats: 1, Logs: 1, Rejected: 1,
+		{When: "Night_19 Mar 2026, 18 to 19", Hours: "5m", Key: night("Night_19"), Folder: night("Night_19"), Filters: []Amount{{Name: "unknown filter", Time: "5m", Count: 1, How: "1 × 300s, gain 100"}}},
+		{When: "Night_17 Mar 2026, 16 to 17", Hours: "6m", From: "22:00", To: "23:03", Key: night("Night_17"), Folder: night("Night_17"), Flats: 1, Logs: 1, Rejected: 1,
 			Filters: []Amount{{Name: "RGB", Time: "6m", Count: 2, How: "2 × 180s, gain 100"}}},
 	}; !reflect.DeepEqual(o.EachNight, want) {
 		t.Errorf("nights %+v\nwant   %+v", o.EachNight, want)

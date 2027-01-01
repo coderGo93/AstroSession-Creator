@@ -180,13 +180,11 @@ func (d *desk) makeOutlook(ctx context.Context, object string, job outlookJob) {
 
 // keepOutlook saves it for the next time. Without it, it is only made again.
 func keepOutlook(job outlookJob, used int, picture []byte) {
-	if job.file == "" || os.MkdirAll(filepath.Dir(job.file), 0755) != nil {
+	if job.file == "" {
 		return
 	}
 	data := append(fmt.Appendf(nil, "%s %d\n", job.key, used), picture...)
-	if os.WriteFile(job.file+".new", data, 0644) == nil {
-		_ = os.Rename(job.file+".new", job.file) // never half written
-	}
+	_ = writeWhole(job.file, data)
 }
 
 // make adds a picture that is not in a file.

@@ -49,7 +49,10 @@ func newPicture(path string, info os.FileInfo) picture {
 
 // finalPictures returns the finished pictures of an object, the last one first.
 func finalPictures(objectDir string) []picture {
-	dir := filepath.Join(objectDir, "Final")
+	return picturesIn(filepath.Join(objectDir, "Final"))
+}
+
+func picturesIn(dir string) []picture {
 	entries, _ := os.ReadDir(dir)
 	type dated struct {
 		picture
@@ -59,7 +62,7 @@ func finalPictures(objectDir string) []picture {
 	for _, e := range entries {
 		ext := strings.ToLower(filepath.Ext(e.Name()))
 		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() || strings.HasPrefix(e.Name(), ".") || ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+		if err != nil || !info.Mode().IsRegular() || strings.HasPrefix(e.Name(), ".") || ext != ".jpg" && ext != ".jpeg" && ext != ".png" || strings.HasSuffix(e.Name(), "_thn.jpg") {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())

@@ -61,8 +61,14 @@ func (w *Window) Collection() (Collection, error)               { return w.desk.
 func (w *Window) Photos(night string) ([]Photo, error)          { return w.desk.Photos(night) }
 func (w *Window) Preview(object string) error                   { return w.desk.Preview(object) }
 func (w *Window) StopPreview()                                  { w.desk.StopPreview() }
-func (w *Window) Show(path string) error                        { return w.desk.Show(path) }
-func (w *Window) Quit()                                         { w.app.Quit() }
+func (w *Window) Judge(night string) error                      { return w.desk.Judge(night) }
+func (w *Window) Note(object string, goal float64, text string) error {
+	return w.desk.Note(object, goal, text)
+}
+func (w *Window) Copy(text string) bool  { return w.app.Clipboard.SetText(text) }
+func (w *Window) StopJudging()           { w.desk.judging.halt() }
+func (w *Window) Show(path string) error { return w.desk.Show(path) }
+func (w *Window) Quit()                  { w.app.Quit() }
 
 // Choose opens the dialog of the system for the photos, logs or library; ""
 // means canceled.
@@ -176,6 +182,7 @@ func openWindow() bool {
 	})
 	w.desk.onStep = func(s Step) { w.app.Event.Emit("step", s) }
 	w.desk.onCollect = func(files int) { w.app.Event.Emit("collecting", files) }
+	w.desk.onNight = func(r NightReport) { w.app.Event.Emit("night", r) }
 	w.desk.onOutlook = func(s OutlookStep) { w.app.Event.Emit("preview", s) }
 	w.desk.talk.onProgress = func(_ float64, text string) { w.app.Event.Emit("reading", text) }
 

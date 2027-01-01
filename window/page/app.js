@@ -42,7 +42,7 @@ let view = '', home = {}, review = null, off = new Set();
 let reading = null, moving = false, kept = null;
 
 const say = text => { $('live').textContent = text; };
-const show = (...kids) => { stopPreview(); main.removeAttribute('aria-busy'); main.replaceChildren(...kids.flat(9).filter(x => x)); main.scrollTop = 0; };
+const show = (...kids) => { stopPreview(); stopJudging(); main.removeAttribute('aria-busy'); main.replaceChildren(...kids.flat(9).filter(x => x)); main.scrollTop = 0; };
 const footer = (...kids) => { foot.hidden = !kids.length; foot.replaceChildren(...kids); };
 function fail(e) {
   main.querySelector('.err')?.remove();
@@ -289,25 +289,72 @@ Events.On('preview', e => { const s = payload(e); if (previewing?.object == s.Ob
 
 // ---- The collection, in three steps: the objects, one object, one photo
 
-const firstPhotos = 24, kinds = [['Lights', 'Lights'], ['Rejected', 'Rejected'], ['Flats', 'Flats']];
+const firstPhotos = 24, kinds = [['Lights', 'Lights'], ['Doubt', 'To check'], ['Rejected', 'Rejected'], ['Flats', 'Flats']];
+
+// How each night went. One is read at a time, in the order they were opened.
+let judging = [];
+function nextNight() { if (judging.length) go('Judge', judging[0].key).catch(e => judging[0]?.show({Problem: String(e?.message ?? e), Done: true})); }
+function judge(key, show) {
+  judging.push({key, show: r => { show(r); if (r.Done) { judging.shift(); nextNight(); } }});
+  if (judging.length == 1) nextNight();
+}
+function stopJudging() { if (judging.length) { judging = []; go('StopJudging'); } }
+Events.On('night', e => { const r = payload(e); if (judging[0]?.key == r.Night) judging[0].show(r); });
+
+// nightGraph has a bar for each photo and, below, how well it guided.
+function nightGraph(r, look) {
+  const pct = v => `${Math.max(0, Math.min(v, 1)) * 100}%`, worst = Math.max(...r.Photos.map(p => p.Guide), 0);
+  const top = Math.max(2, Math.ceil(worst)), tell = h('p', {className: 'bits tell'});
+  const usual = 'Each bar is a photo. Higher is more stars. Choose one to see it.';
+  tell.textContent = usual;
+  const words = p => [p.Time, p.Stars > 0 && `${Math.round(p.Stars * 100)}% of the usual stars`, p.Guide > 0 && `guiding ${p.Guide.toFixed(2)}″`, p.Doubt].filter(x => x).join(', ');
+  const row = (name, kind, bar) => h('div', {className: 'plot ' + kind}, h('span', {className: 'bits'}, name), h('div', {className: 'bars'}, r.Photos.map((p, i) => bar(p) != null && h('i', {
+    className: p.Doubt ? 'doubt' : '', style: `left:${pct(p.At)};width:max(${p.Width * 100}% - 1px, 2px)`, onmouseenter: () => { tell.textContent = words(p); }, onclick: () => look(p)}, h('b', {style: `height:${pct(bar(p))}`}))),
+    (r.Moments || []).map(m => h('u', {style: `left:${pct(m.At)}`, title: m.Text}))));
+  const moments = [...new Set((r.Moments || []).map(m => m.Text))];
+  return h('div', {className: 'graph', 'aria-hidden': 'true', onmouseleave: () => { tell.textContent = usual; }},
+    row('Stars', 'stars', p => p.Stars / 1.25), worst > 0 && row(`Guiding, 0 to ${top}″`, 'guide', p => p.Guide > 0 ? p.Guide / top : null),
+    h('div', {className: 'hours'}, h('span', {}, r.From), h('span', {}, r.To)), tell,
+    moments.length > 0 && h('p', {className: 'bits'}, 'Lines: ' + moments.join(', ')));
+}
 
 // nightPhotos shows the photos of a night, one kind at a time.
 async function nightPhotos(night, box) {
   box.replaceChildren(h('p', {className: 'bits'}, 'Reading the photos…'));
   let all;
-  try { all = await go('Photos', night.Folder) || []; } catch (e) { return box.replaceChildren(h('p', {className: 'warn'}, String(e?.message ?? e))); }
-  const groups = kinds.map(([kind, name]) => [kind, name, all.filter(p => p.Kind == kind)]).filter(g => g[2].length);
+  try { all = await go('Photos', night.Key) || []; } catch (e) { return box.replaceChildren(h('p', {className: 'warn'}, String(e?.message ?? e))); }
+  const doubt = new Map();
+  const of = kind => all.filter(p => kind == 'Doubt' ? doubt.has(p.ID) : p.Kind == kind);
+  let groups, picked;
+  const regroup = () => { groups = kinds.map(([kind, name]) => [kind, name, of(kind)]).filter(g => g[2].length); };
+  regroup();
   const grid = h('div', {className: 'grid'});
   const pick = (kind, from = 0) => {
+    picked = kind;
     const [, name, list] = groups.find(g => g[0] == kind), count = from ? list.length : firstPhotos;
     tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind == kind));
-    const cells = list.slice(0, count).map((p, i) => h('button', {title: p.Name, 'aria-label': `${name} ${i + 1}${p.Time && ', ' + p.Time}`, onclick: () => viewer(list, i, seen => grid.children[seen] || more)}, photo(p, 120, ''), h('span', {}, p.Time || i + 1)));
+    const cells = list.slice(0, count).map((p, i) => h('button', {title: p.Name, 'aria-label': `${name} ${i + 1}${p.Time && ', ' + p.Time}`, onclick: () => viewer(list, i, seen => grid.children[seen] || more)}, photo(p, 120, ''), h('span', {}, p.Time || i + 1), doubt.has(p.ID) && h('span', {className: 'warn'}, doubt.get(p.ID))));
     grid.replaceChildren(...cells);
     more.hidden = list.length <= count; more.textContent = `Show all ${list.length}`; more.onclick = () => { pick(kind, count); grid.children[count]?.focus(); };
   };
-  const tabs = h('div', {className: 'kinds', role: 'group', 'aria-label': 'Photos'}, groups.map(([kind, name, list]) => h('button', {'data-kind': kind, onclick: () => pick(kind)}, `${name} ${list.length}`)));
+  const tabs = h('div', {className: 'kinds', role: 'group', 'aria-label': 'Photos'});
+  const drawTabs = () => tabs.replaceChildren(...groups.map(([kind, name, list]) => h('button', {'data-kind': kind, onclick: () => pick(kind)}, `${name} ${list.length}`)));
+  drawTabs();
+  const how = h('div', {className: 'how'});
+  const showNight = r => {
+    if (r.Problem) return how.replaceChildren(h('p', {className: 'bits'}, r.Problem));
+    if (!r.Done) return how.replaceChildren(h('p', {className: 'bits'}, `Seeing how the night went: ${r.Seen} of ${r.Total} photos…`));
+    if (!r.Photos?.length) return how.replaceChildren();
+    for (const p of r.Photos) if (p.Doubt) { doubt.set(p.ID, p.Doubt); const mine = all.find(a => a.ID == p.ID); if (mine) mine.Doubt = p.Doubt; }
+    const lights = of('Lights'), look = p => { const at = lights.findIndex(a => a.ID == p.ID); if (at >= 0) viewer(lights, at, () => tabs.firstChild); };
+    how.replaceChildren(...[
+      h('p', {}, !r.Compared ? 'There are too few photos or stars to compare them.' : r.Doubtful ? `${r.Useful} of ${r.Hours} look good. ${plural(r.Doubtful, 'photo')} to check before stacking.` : `All ${r.Hours} look good.`, r.Guide && ` Guiding: ${r.Guide}.`),
+      r.Compared && nightGraph(r, look)].filter(x => x));
+    regroup(); drawTabs(); pick(picked);
+  };
   const more = h('button', {className: 'link'});
-  box.replaceChildren(tabs, grid, more);
+  box.replaceChildren(how, tabs, grid, more);
+  if (of('Lights').length) { showNight({Seen: 0, Total: of('Lights').length}); judge(night.Key, showNight); }
   groups.length ? pick(groups[0][0]) : box.replaceChildren(h('p', {className: 'bits'}, 'No photos in this folder.'));
 }
 
@@ -323,7 +370,7 @@ function viewer(list, at, origin) {
     const p = list[at];
     opener.hidden = !p.Path;
     image.replaceChildren(photo(p, side(), p.Name));
-    text.replaceChildren(h('b', {}, p.Name), h('div', {className: 'bits'}, [p.Time, p.How].filter(x => x).join(', ')));
+    text.replaceChildren(h('b', {}, p.Name), h('div', {className: 'bits'}, [p.Time, p.How].filter(x => x).join(', '), p.Doubt && h('span', {className: 'warn'}, `. To check: ${p.Doubt.toLowerCase()}`)));
     count.textContent = `${at + 1} of ${list.length}`;
     back.setAttribute('aria-disabled', at == 0); next.setAttribute('aria-disabled', at == list.length - 1);
     say(`${at + 1} of ${list.length}, ${p.Name}`);
@@ -338,7 +385,7 @@ function viewer(list, at, origin) {
 }
 
 
-let order = 'last', opened = null;
+let order = 'last', only = '',  opened = null;
 const picture = (p, side) => `/picture?id=${encodeURIComponent(p.ID)}&side=${Math.round(side * Math.min(devicePixelRatio || 1, 2))}`;
 // A picture that cannot be read leaves its place to the drawing.
 const photo = (p, side, alt) => h('img', {src: picture(p, side), alt, loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(dipper())});
@@ -382,20 +429,54 @@ function objectsView(back, again) {
   view = 'collection'; opened = null; current('C'); footer();
   const c = kept;
   if (!c.Objects?.length) return show(h('h1', {}, 'Nothing here yet'), h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'));
-  const sorted = [...c.Objects].sort(orders[order][1]);
-  show(h('div', {className: 'top'}, h('h1', {}, `${c.Hours} of light`),
+  // The same object with several equipments is once, with all its hours.
+  const all = [...new Set(c.Objects.flatMap(o => o.Setups.map(s => s.With)))].sort();
+  if (!all.includes(only)) only = '';
+  const seen = o => only ? {...o, ...(({Seconds, Hours, Nights}) => ({Seconds, Hours, Nights}))(o.Setups.find(s => s.With == only)), Setups: o.Setups.filter(s => s.With == only)} : o;
+  const sorted = c.Objects.filter(o => !only || o.Setups.some(s => s.With == only)).map(o => [o, seen(o)]).sort((a, b) => orders[order][1](a[1], b[1]));
+  const sum = sorted.reduce((n, [, s]) => n + s.Seconds, 0) / 60;
+  show(h('div', {className: 'top'}, h('h1', {}, `${only ? `${Math.floor(sum / 60)}h ${String(Math.round(sum % 60)).padStart(2, '0')}m` : c.Hours} of light`),
+      h('div', {className: 'acts'}, all.length > 1 && h('select', {id: 'only', 'aria-label': 'Equipment', onchange: e => { only = e.target.value; objectsView(); $('only').focus(); }},
+        h('option', {value: ''}, 'All equipment'), all.map(name => h('option', {value: name, selected: name == only}, name))),
       c.Objects.length > 1 && h('select', {id: 'order', 'aria-label': 'Order', onchange: e => { order = e.target.value; objectsView(); $('order').focus(); }},
-        Object.entries(orders).map(([key, [name]]) => h('option', {value: key, selected: key == order}, name)))),
-    h('div', {className: 'sub'}, `${plural(c.Objects.length, 'object')}, ${plural(c.Lights, 'light')}`),
+        Object.entries(orders).map(([key, [name]]) => h('option', {value: key, selected: key == order}, name))))),
+    h('div', {className: 'sub'}, plural(sorted.length, 'object') + (only ? '' : `, ${plural(c.Lights, 'light')}`)),
+    c.Problem && h('p', {className: 'warn'}, c.Problem),
     c.Unreadable > 0 && h('p', {className: 'warn'}, `${plural(c.Unreadable, 'photo')} could not be read and ${c.Unreadable == 1 ? 'is' : 'are'} not in the totals.`),
-    h('ul', {className: 'kept'}, sorted.map(o => h('li', {}, h('button', {className: 'card', 'data-name': o.Name, onclick: () => objectView(o)},
+    h('ul', {className: 'kept'}, sorted.map(([o, s]) => h('li', {}, h('button', {className: 'card', 'data-name': o.Name, onclick: () => objectView(o)},
       h('span', {className: 'thumb'}, o.Pictures?.length || o.Preview?.Picture ? photo(o.Pictures?.[0] || o.Preview.Picture, 96, '') : dipper()),
-      h('span', {}, h('b', {}, tidy(o.Name)), h('span', {className: 'bits'}, [...new Set((o.Setups || []).flatMap(s => s.Filters.map(f => f.Name)))].join(', ')),
+      h('span', {}, h('b', {}, tidy(o.Name)), h('span', {className: 'bits'}, [...new Set(s.Setups.flatMap(x => (x.Filters || []).map(f => f.Name)))].join(', ')),
+        all.length > 1 && h('span', {className: 'bits'}, 'With ' + s.Setups.map(x => x.With).join(' and ')),
         o.New > 0 && h('span', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture`),
         o.NoFlats?.length > 0 && h('span', {className: 'warn'}, `${plural(o.NoFlats.length, 'night')} without all the flats`)),
-      h('span', {className: 'time'}, o.Hours, h('small', {}, plural(o.Nights, 'night')), h('small', {}, tidy(o.Last))))))));
+      h('span', {className: 'time'}, s.Hours, h('small', {}, !only && o.Goal > 0 && `of ${o.Goal}h, `, plural(s.Nights, 'night')), h('small', {}, tidy(o.Last))))))));
   if (back || focused) [...main.querySelectorAll('.card')].find(e => e.dataset.name == (back || focused))?.focus();
   if (again) main.scrollTop = scroll;
+}
+
+// notesOf is the only part of the collection that is written. It is saved when
+// the field is left.
+function notesOf(o) {
+  const goal = h('input', {className: 'field', id: 'goal', type: 'number', min: 0, max: 10000, step: 'any', value: o.Goal || '', placeholder: 'None'});
+  const text = h('textarea', {className: 'field', id: 'note', rows: 2, value: o.Note || '', placeholder: 'What is missing, how you processed it…'});
+  const bar = h('div', {className: 'bar'}, h('i')), left = h('span', {className: 'bits', role: 'status'});
+  const draw = () => {
+    bar.hidden = !(o.Goal > 0); if (bar.hidden) return left.textContent = 'hours';
+    const missing = o.Goal - o.Seconds / 3600;
+    bar.firstChild.style.width = `${Math.min(o.Seconds / 36 / o.Goal, 100)}%`;
+    left.textContent = missing > 0 ? `hours. ${missing >= 1 ? Math.round(missing * 10) / 10 + 'h' : Math.ceil(missing * 60) + 'm'} to go` : 'hours. You have them';
+  };
+  const save = async () => {
+    const hours = Number(goal.value) || 0;
+    if (hours == (o.Goal || 0) && text.value.trim() == (o.Note || '')) return;
+    try { await go('Note', o.Name, hours, text.value); } catch (e) { return fail(e); }
+    for (const x of [o, kept?.Objects?.find(k => k.Name == o.Name)]) if (x) { x.Goal = hours; x.Note = text.value.trim(); }
+    draw(); say('Saved');
+  };
+  goal.onchange = text.onchange = save;
+  draw();
+  const copy = h('button', {className: 'link', onclick: async () => { copy.textContent = await go('Copy', o.AstroBin) ? 'Copied. Choose the filters in AstroBin' : 'It could not be copied'; }}, 'Copy the nights for AstroBin');
+  return h('section', {className: 'plan'}, h('h2', {}, 'Goal and notes'), h('div', {className: 'goal'}, h('label', {htmlFor: 'goal'}, 'Goal'), goal, left), bar, h('label', {className: 'sr', htmlFor: 'note'}, 'Notes'), text, copy);
 }
 
 function objectView(o) {
@@ -447,10 +528,12 @@ function objectView(o) {
     (finals.length || quick) && [frame, progress, tiles],
     !finals.length && h('p', {className: 'bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
     h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`), s.Angle && h('div', {className: 'bits'}, `Camera angle: ${s.Angle}. Repeat it to add more nights.`)),
-      (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))])),
+      (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))]),
+      (o.Renamed || []).map(r => h('p', {className: 'warn'}, `${r} are the same filter with two names. PixInsight groups by name, so put them together there.`))),
+    notesOf(o),
     h('section', {}, h('h2', {}, 'Nights'), (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n))),
       (o.EachNight || []).filter(n => n.Turned).map(n => h('div', {className: 'warn'}, `${tidy(n.When)}: the camera was ${n.Turned}° away from the other nights, so the corners do not match.`)),
-      o.Nights > 1 && h('p', {className: 'bits'}, 'In PixInsight, add Night to the grouping keywords of WBPP, so that each night uses its own flats.'),
+      o.Foldered > 1 && h('p', {className: 'bits'}, 'In PixInsight, add Night to the grouping keywords of WBPP, so that each night uses its own flats.'),
       (o.Mixed || []).map(m => h('div', {className: 'warn'}, `WBPP takes ${m} as the same night. Process them separately.`)),
       (o.EachNight || []).map(n => {
         const photos = h('div', {className: 'photos'});

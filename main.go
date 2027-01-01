@@ -84,7 +84,12 @@ func run(reader *bufio.Reader, start string, now time.Time, memoryFile string) e
 	showStep("Photos", "Drag the folder with your captures. Enter: skip   all: see your whole collection")
 	var logs logsFolder
 	offers := remembered.offers(findASIAIR(drives, 3*time.Second), findNINA(), root)
-	captures, sources := askCaptures(reader, root, now.Location(), offers, &logs, func() { showCollection(places) })
+	captures, sources := askCaptures(reader, root, now.Location(), offers, &logs, func() {
+		if all, err := lib.collectionPlaces(); err == nil {
+			places = all
+		}
+		showCollection(places)
+	})
 	for transferred := 0; ; transferred++ {
 		folder, err := transferObject(reader, lib, captures, sources, &logs, now)
 		if err != nil && transferred > 0 {

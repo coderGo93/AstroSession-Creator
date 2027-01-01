@@ -20,7 +20,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; user-select: none; cursor: default; }
-button, select, input { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 main:focus { outline: 0; }
@@ -35,7 +35,7 @@ header, footer > *, main > * { width: 100%; max-width: 960px; margin-left: auto;
 #root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; color: var(--dim); font-size: 12px; text-decoration: none; }
 #root:hover { text-decoration: underline; }
 
-main { flex: 1; overflow: auto; padding: 24px 32px 32px; }
+main { position: relative; flex: 1; overflow: auto; padding: 24px 32px 32px; }
 h1 { margin: 0; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
 .top { display: flex; justify-content: space-between; align-items: start; gap: 20px; }
 .sub { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin-top: 8px; color: var(--dim); }
@@ -195,3 +195,22 @@ dd { margin: 0; }
 @keyframes breathe { 50% { opacity: .45; } }
 .tabs button:disabled, #root:disabled { opacity: .45; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .loading i { width: 100%; opacity: .5; } }
+
+.how { margin-bottom: 16px; }
+.how p { margin: 0 0 8px; color: var(--text); }
+.how p.bits { color: var(--dim); }
+.plot { margin-top: 8px; font-size: 12px; }
+.bars { position: relative; height: 56px; border-bottom: 1px solid var(--line); overflow: hidden; }
+.guide .bars { height: 32px; }
+.bars i { position: absolute; top: 0; bottom: 0; cursor: pointer; }
+.bars b { position: absolute; left: 0; right: 0; bottom: 0; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--flat); }
+.bars .doubt b { background: var(--o2); }
+.bars i:hover b { background: var(--accent); }
+.bars u { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--dim); pointer-events: none; }
+.how .tell { margin-top: 8px; min-height: 21px; font-size: 12px; }
+.goal { display: flex; align-items: center; gap: 12px; }
+.plan .field { margin: 0; }
+.plan #goal { width: 96px; }
+.plan .bar { margin-top: 12px; }
+.plan textarea.field { display: block; margin: 12px 0 8px; resize: vertical; }
+.bar[hidden] { display: none; }
