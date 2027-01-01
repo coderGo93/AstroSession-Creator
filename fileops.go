@@ -1,230 +1,225 @@
 package main
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
+	"regexp"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
-func cleanPath(p string) string {
+// On the same drive a file is moved with a rename, which is instant and does
+// not touch its content. To another drive it is copied and compared with the
+// original. removeOriginal is the only place that deletes anything, and it is
+// only called for files whose content was just found identical at destination.
+
+var shellEscape = regexp.MustCompile(`\\(.)`)
+
+// cleanPath undoes what a terminal adds to a path dragged into it.
+func cleanPath(p, goos string) string {
 	p = strings.TrimSpace(p)
-	if (strings.HasPrefix(p, "'") && strings.HasSuffix(p, "'")) || (strings.HasPrefix(p, "\"") && strings.HasSuffix(p, "\"")) {
-		p = p[1 : len(p)-1]
+	if len(p) >= 2 && (p[0] == '\'' || p[0] == '"') && p[len(p)-1] == p[0] {
+		return p[1 : len(p)-1]
 	}
-	p = strings.ReplaceAll(p, "\\ ", " ")
+	if goos != "windows" {
+		p = shellEscape.ReplaceAllString(p, "$1")
+	}
 	return p
 }
 
-func calculateTotalSize(src string) int64 {
-	var size int64
+type copyStatus int
+
+const (
+	copied copyStatus = iota
+	moved
+	alreadyThere
+)
+
+// transfer puts src into destDir and returns where it is. It renames when both
+// are on the same drive, unless keep asks for src to stay, and otherwise makes a
+// verified copy. An existing file is never replaced: if it is identical there is
+// nothing to do, otherwise src gets a _1, _2... suffix.
+func transfer(src, destDir string, keep bool, progress func(int64)) (string, copyStatus, error) {
 	info, err := os.Stat(src)
 	if err != nil {
-		return 0
+		return "", copied, err
 	}
-	if info.IsDir() {
-		entries, _ := os.ReadDir(src)
-		for _, e := range entries {
-			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-				fileInfo, err := e.Info()
-				if err == nil {
-					size += fileInfo.Size()
-				}
-			}
-		}
-	} else {
-		size += info.Size()
-	}
-	return size
-}
-
-func printProgressBar(totalBytes *int64, movedBytes *int64, done chan bool) {
-	startTime := time.Now()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-done:
-			return
-		case <-ticker.C:
-			currentTotal := atomic.LoadInt64(totalBytes)
-			currentMoved := atomic.LoadInt64(movedBytes)
-
-			if currentTotal == 0 {
-				continue
-			}
-
-			percent := float64(currentMoved) / float64(currentTotal) * 100
-			if percent > 100 {
-				percent = 100
-			}
-
-			barLength := 50
-			filledLen := int(percent / 100 * float64(barLength))
-			bar := strings.Repeat("=", filledLen) + strings.Repeat("-", barLength-filledLen)
-
-			elapsedTime := time.Since(startTime).Seconds()
-			speed := float64(currentMoved) / elapsedTime // bytes per second
-			eta := "N/A"
-
-			if speed > 0 {
-				remainingBytes := float64(currentTotal - currentMoved)
-				remainingSeconds := remainingBytes / speed
-				if remainingSeconds < 60 {
-					eta = fmt.Sprintf("%.0fs", remainingSeconds)
-				} else {
-					eta = fmt.Sprintf("%.1fm", remainingSeconds/60)
-				}
-			}
-
-			fmt.Printf("\rProgress: [%s] %.1f%% | ETA: %-6s", bar, percent, eta)
-		}
-	}
-}
-
-func moveCrossDevice(src, dst string, movedBytes *int64) error {
-	info, err := os.Stat(src)
-	fileSize := int64(0)
-	if err == nil {
-		fileSize = info.Size()
-	}
-
-	err = os.Rename(src, dst)
+	dest, exists, err := findDestination(src, info.Size(), destDir)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "cross-device") || strings.Contains(strings.ToLower(err.Error()), "invalid cross-device") || runtime.GOOS == "windows" {
-			return copyAndDelete(src, dst, movedBytes)
-		}
+		return "", copied, err
+	}
+	if exists {
+		progress(info.Size())
+		return dest, alreadyThere, nil
+	}
+	// Renaming fails across drives on every OS, leaving src as it was.
+	if !keep && os.Rename(src, dest) == nil {
+		progress(info.Size())
+		return dest, moved, nil
+	}
+	return dest, copied, copyVerified(src, dest, info, progress)
+}
+
+// removeOriginal deletes src once its verified copy is in dest. before is src
+// as it was when the transfer started: if it changed since, it is kept.
+func removeOriginal(src, dest string, before os.FileInfo) error {
+	now, err := os.Stat(src)
+	if err != nil {
 		return err
 	}
-
-	// If Rename worked quickly (same device), append bytes at once
-	if movedBytes != nil && fileSize > 0 {
-		atomic.AddInt64(movedBytes, fileSize)
+	if now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
+		return errors.New("it changed during the transfer")
 	}
-	return nil
+	there, err := os.Stat(dest)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(now, there) {
+		return errors.New("it is the same file as the copy")
+	}
+	if there.Size() != now.Size() {
+		return errors.New("the copy has a different size")
+	}
+	return os.Remove(src)
 }
 
-func copyAndDelete(src, dst string, movedBytes *int64) error {
+// copyVerified copies src to dest, which must not exist, reads the copy back
+// and compares it with the original.
+//
+// The copy is written as "<name>.partial" and renamed once verified, so an
+// interrupted copy is never mistaken for a good one.
+func copyVerified(src, dest string, info os.FileInfo, progress func(int64)) error {
+	partial := dest + ".partial"
+	want, err := writeCopy(src, partial, progress)
+	if err != nil {
+		return err
+	}
+	got, err := hashFile(partial)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("the copy does not match the original (left as %s)", filepath.Base(partial))
+	}
+	// Keep the date; logs without a date in the name depend on it. Some
+	// drives reject it, which does not affect the content.
+	_ = os.Chtimes(partial, info.ModTime(), info.ModTime())
+
+	if _, err := os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s appeared during the copy; it was not replaced", filepath.Base(dest))
+	}
+	return os.Rename(partial, dest)
+}
+
+// findDestination returns a free path in destDir for src, or exists=true if an
+// identical file is already there.
+func findDestination(src string, size int64, destDir string) (dest string, exists bool, err error) {
+	name := filepath.Base(src)
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	srcHash := ""
+
+	for n := 0; ; n++ {
+		dest = filepath.Join(destDir, name)
+		if n > 0 {
+			dest = filepath.Join(destDir, fmt.Sprintf("%s_%d%s", base, n, ext))
+		}
+		info, err := os.Lstat(dest)
+		if errors.Is(err, fs.ErrNotExist) {
+			return dest, false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() != size {
+			continue
+		}
+		if srcHash == "" {
+			if srcHash, err = hashFile(src); err != nil {
+				return "", false, err
+			}
+		}
+		destHash, err := hashFile(dest)
+		if err != nil {
+			return "", false, err
+		}
+		if destHash == srcHash {
+			return dest, true, nil
+		}
+	}
+}
+
+// writeCopy copies src to dst, flushes it to disk and returns the hash of what
+// was read from src.
+func writeCopy(src, dst string, progress func(int64)) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
 
 	out, err := os.Create(dst)
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer out.Close()
-
-	buf := make([]byte, 32*1024) // 32KB buffer (tamaño estándar en go io.Copy)
-	for {
-		n, err := in.Read(buf)
-		if n > 0 {
-			if _, werr := out.Write(buf[:n]); werr != nil {
-				return werr
-			}
-			if movedBytes != nil {
-				atomic.AddInt64(movedBytes, int64(n))
-			}
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
+	h := sha256.New()
+	_, err = io.CopyBuffer(io.MultiWriter(out, h, progressWriter(progress)), onlyReader{in}, make([]byte, 1<<20))
+	if err == nil {
+		err = out.Sync()
 	}
-
-	in.Close() // Close source before removing it
-	return os.Remove(src)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), err
 }
 
-func checkDuplicates(srcClean, destDir string) bool {
-	info, err := os.Stat(srcClean)
+// onlyReader hides WriterTo so that io.CopyBuffer uses the given buffer.
+type onlyReader struct{ io.Reader }
+
+type progressWriter func(int64)
+
+func (w progressWriter) Write(p []byte) (int, error) {
+	w(int64(len(p)))
+	return len(p), nil
+}
+
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return "", err
 	}
-	if info.IsDir() {
-		entries, err := os.ReadDir(srcClean)
-		if err == nil {
-			for _, e := range entries {
-				if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-					destPath := filepath.Join(destDir, e.Name())
-					if _, err := os.Stat(destPath); err == nil {
-						return true
-					}
-				}
-			}
-		}
-	} else {
-		destPath := filepath.Join(destDir, filepath.Base(srcClean))
-		if _, err := os.Stat(destPath); err == nil {
-			return true
-		}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.CopyBuffer(h, onlyReader{f}, make([]byte, 1<<20)); err != nil {
+		return "", err
 	}
-	return false
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-func getUniqueDestPath(destPath string) string {
-	if _, err := os.Stat(destPath); os.IsNotExist(err) {
-		return destPath
-	}
-
-	ext := filepath.Ext(destPath)
-	base := strings.TrimSuffix(destPath, ext)
-	counter := 1
-
-	for {
-		newPath := fmt.Sprintf("%s_%d%s", base, counter, ext)
-		if _, err := os.Stat(newPath); os.IsNotExist(err) {
-			return newPath
-		}
-		counter++
-	}
+// pathsOverlap reports whether one path is the other or contains it.
+func pathsOverlap(a, b string) bool {
+	return contains(a, b) || contains(b, a)
 }
 
-func moveFiles(srcClean, destDir string, wg *sync.WaitGroup, movedBytes *int64) {
-	defer wg.Done()
+func contains(parent, child string) bool {
+	rel, err := filepath.Rel(realPath(parent), realPath(child))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
 
-	info, err := os.Stat(srcClean)
-	if err != nil {
-		fmt.Printf("❌ Error reading source '%s': %v\n", srcClean, err)
-		return
+// realPath resolves links, also when the last folders do not exist yet.
+func realPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
 	}
-
-	count := 0
-	if info.IsDir() {
-		entries, err := os.ReadDir(srcClean)
-		if err != nil {
-			fmt.Printf("❌ Error reading %s: %v\n", srcClean, err)
-			return
-		}
-		for _, e := range entries {
-			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-				srcPath := filepath.Join(srcClean, e.Name())
-				destPath := getUniqueDestPath(filepath.Join(destDir, e.Name()))
-
-				if err := moveCrossDevice(srcPath, destPath, movedBytes); err != nil {
-					fmt.Printf("\n  Error moving %s: %v\n", e.Name(), err)
-				} else {
-					count++
-				}
-			}
-		}
-	} else {
-		destPath := getUniqueDestPath(filepath.Join(destDir, filepath.Base(srcClean)))
-		if err := moveCrossDevice(srcClean, destPath, movedBytes); err != nil {
-			fmt.Printf("\n  Error moving %s: %v\n", info.Name(), err)
-		} else {
-			count++
-		}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
 	}
-	fmt.Printf("\n✅ %d files successfully moved to -> %s\n", count, filepath.Base(destDir))
+	if parent := filepath.Dir(p); parent != p {
+		return filepath.Join(realPath(parent), filepath.Base(p))
+	}
+	return p
 }

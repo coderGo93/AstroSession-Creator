@@ -5,364 +5,259 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
-// readInput cleans terminal inputs on both Windows (\r\n) and Linux/Mac (\n)
+// readInput reads one answer. Without more input (closed terminal) it stops the
+// program, so that a question is never repeated forever.
 func readInput(reader *bufio.Reader) string {
-	input, _ := reader.ReadString('\n')
-	if runtime.GOOS == "windows" {
-		input = strings.TrimSuffix(input, "\r\n")
-	} else {
-		input = strings.TrimSuffix(input, "\n")
+	input, err := reader.ReadString('\n')
+	if err != nil && input == "" {
+		fmt.Println()
+		showError("No more input; exiting")
+		os.Exit(1)
 	}
 	return strings.TrimSpace(input)
 }
 
+func pauseBeforeExit(reader *bufio.Reader) {
+	fmt.Printf("\n  %s", paint(dim, "Press Enter to exit "))
+	_, _ = reader.ReadString('\n')
+}
+
 func main() {
+	if openWindow() {
+		return
+	}
 	reader := bufio.NewReader(os.Stdin)
-
-	fmt.Println("==============================================")
-	fmt.Println("=== Astrophotography Session Creator ===")
-	fmt.Println("==============================================")
-
-	fmt.Print("\nCaptured object name (e.g. M81, M81 M82, NGC 4236): ")
-	targetInput := readInput(reader)
-
-	if targetInput == "" {
-		fmt.Println("You must enter a valid name.")
-		return
+	showTitle("AstroSession Creator", "Nothing changes until you confirm the preview")
+	if cwd, err := os.Getwd(); err != nil {
+		showError("Could not get the current directory: %v", err)
+	} else if err := run(reader, resolveBaseDir(os.Args[0], cwd), time.Now(), memoryPath()); err != nil {
+		showError("%v. Nothing was created or moved", err)
 	}
+	pauseBeforeExit(reader)
+}
 
-	targets := strings.Fields(targetInput)
-	var resolvedTechNames []string
-	var commonNames []string
-	allHaveCommonName := true
+// library is where the objects are kept.
+type library struct {
+	Root  string
+	Plain bool // a folder of objects, without programs and cameras
+}
 
-	fmt.Printf("\nSearching for information on '%s' in SIMBAD/Sesame...\n", targetInput)
-
-	for _, t := range targets {
-		formatted := formatTargetName(t)
-		cName, tOptions := querySesame(t)
-
-		techName := formatted
-		if len(tOptions) > 0 {
-			if len(tOptions) == 1 {
-				techName = tOptions[0]
-				fmt.Printf("-> [%s] Using primary technical designation: %s\n", t, techName)
-			} else {
-				fmt.Printf("\nMultiple catalog designations found for [%s]:\n", t)
-				for i, opt := range tOptions {
-					fmt.Printf("  %d) %s\n", i+1, opt)
-				}
-				fmt.Printf("  %d) Keep original: %s\n", len(tOptions)+1, formatted)
-				fmt.Printf("Which nomenclature do you prefer for the main folder? (1-%d) [1]: ", len(tOptions)+1)
-
-				optInput := readInput(reader)
-				if optInput == "" {
-					optInput = "1"
-				}
-				idx, err := strconv.Atoi(optInput)
-				if err == nil && idx >= 1 && idx <= len(tOptions) {
-					techName = tOptions[idx-1]
-				}
-			}
-		} else if cName == "" {
-			fmt.Printf("-> Object [%s] not found or without common name (only using '%s').\n", t, formatted)
-		}
-
-		resolvedTechNames = append(resolvedTechNames, techName)
-
-		if cName != "" {
-			commonNames = append(commonNames, cName)
-		} else {
-			allHaveCommonName = false
-		}
+// places lists the folders that hold objects.
+func (l library) places() ([]place, error) {
+	if l.Plain {
+		return []place{{Dir: l.Root}}, nil
 	}
+	return libraryPlaces(l.Root)
+}
 
-	finalTargetFolder := strings.Join(resolvedTechNames, "_")
+// drives lists where to look for an ASIAIR; the tests replace it.
+var drives = connectedDrives
 
-	if len(commonNames) > 0 && allHaveCommonName {
-		joinedCommon := strings.Join(commonNames, " & ")
-		if len(commonNames) > 1 && !strings.HasSuffix(strings.ToLower(joinedCommon), "galaxies") {
-			// small grammatical touch for pluralizing multiple known galaxies if they aren't labeled already
-			if strings.HasSuffix(strings.ToLower(joinedCommon), "galaxy") {
-				joinedCommon = strings.TrimSuffix(joinedCommon, "Galaxy") + "Galaxies"
-			}
-		}
-		finalTargetFolder = fmt.Sprintf("%s (%s)", finalTargetFolder, joinedCommon)
-	} else if len(commonNames) > 0 && len(targets) == 1 {
-		// Only 1 target input, perfectly append its common name.
-		finalTargetFolder = fmt.Sprintf("%s (%s)", finalTargetFolder, commonNames[0])
-	} // For multiple where 1 fails, revert strict to technical
-
-	baseDir, err := os.Getwd()
+// run transfers one object after another while there are photos left. start is
+// the folder the program was opened in, and memoryFile, what it remembers. An
+// error means that nothing was changed.
+func run(reader *bufio.Reader, start string, now time.Time, memoryFile string) error {
+	root, isLibrary, err := chooseRoot(reader, start)
 	if err != nil {
-		fmt.Println("Error getting current directory:", err)
+		return err
+	}
+	lib := library{Root: root, Plain: !isLibrary}
+	places, err := lib.places()
+	if err != nil {
+		return fmt.Errorf("could not read the library: %w", err)
+	}
+	showNote("Your objects: %s", root)
+	showOverview(places)
+
+	remembered := loadMemory(memoryFile)
+	showStep("Photos", "Drag the folder with your captures. Enter: skip   all: see your whole collection")
+	var logs logsFolder
+	offers := remembered.offers(findASIAIR(drives, 3*time.Second), root)
+	captures, sources := askCaptures(reader, root, now.Location(), offers, &logs, func() { showCollection(places) })
+	for transferred := 0; ; transferred++ {
+		folder, err := transferObject(reader, lib, captures, sources, &logs, now)
+		if err != nil && transferred > 0 {
+			showError("%v. Nothing of this object was created or moved", err)
+			return nil
+		}
+		if err != nil || folder == "" {
+			return err
+		}
+		remembered.remember(offer{absolute(sources), logs.Path})
+
+		if captures = rescan(sources, now.Location()); !askAnother(reader, captures, now) {
+			offerToOpen(reader, folder)
+			return nil
+		}
+	}
+}
+
+func offerToOpen(reader *bufio.Reader, folder string) {
+	fmt.Println()
+	if !confirm(reader, "Open the folder?") {
 		return
 	}
-
-	executableDir := filepath.Dir(os.Args[0])
-	if filepath.IsAbs(executableDir) {
-		baseDir = executableDir
+	if err := openFolder(folder); err != nil {
+		showWarning("Could not open it: %v", err)
+		showNote("%s", folder)
 	}
+}
 
-	normFinal := normalizeName(finalTargetFolder)
-	normTarget := normalizeName(targetInput)
+func absolute(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p
+		if abs, err := filepath.Abs(p); err == nil {
+			out[i] = abs
+		}
+	}
+	return out
+}
 
-	var similarFolder string
-	filesInfo, err := os.ReadDir(baseDir)
-	if err == nil {
-		for _, info := range filesInfo {
-			if info.IsDir() && !strings.HasPrefix(info.Name(), ".") {
-				normFolder := normalizeName(info.Name())
-				if normFolder == normFinal || normFolder == normTarget {
-					similarFolder = info.Name()
-					break
-				}
-			}
+// askAnother offers to go on with the lights that are still in the source.
+func askAnother(reader *bufio.Reader, left []capture, now time.Time) bool {
+	nights, _ := nightsWithLights(left, now)
+	if len(nights) == 0 {
+		return false
+	}
+	showSection("Still there", "photos that were not part of this session")
+	var lines []string
+	for _, n := range nights {
+		lines = append(lines, nightLabel(n.Night)+": "+describe(n.Objects))
+	}
+	showSome(lines)
+	return confirm(reader, "Transfer another one?")
+}
+
+// transferObject asks for the night and the object, and transfers it. It
+// returns the folder of the night, or "" if the user canceled or something could not be moved.
+func transferObject(reader *bufio.Reader, lib library, captures []capture, sources []string, logs *logsFolder, now time.Time) (folder string, err error) {
+	nights, future := nightsWithLights(captures, now)
+	if future > 0 {
+		showWarning("%d photos have a future date. Check the clock of the computer that took them", future)
+	}
+	night := askNight(reader, now, nights)
+	s, err := newSession(reader, lib, captures, sources, night, askTargets(reader, objectsOf(nights, night)))
+	if err != nil {
+		return "", err
+	}
+	if !runSession(reader, s, logs) {
+		return "", nil
+	}
+	return s.CapturePath, nil
+}
+
+// newSession finds the folder of the targets for these captures, asking what
+// the photos do not say. It changes nothing.
+func newSession(reader *bufio.Reader, lib library, captures []capture, sources []string, night time.Time, targets []target) (session, error) {
+	places, err := lib.places()
+	if err != nil {
+		return session{}, fmt.Errorf("could not read the library: %w", err)
+	}
+	existing, err := sameObject(places, targets)
+	if err != nil {
+		return session{}, fmt.Errorf("could not read the library: %w", err)
+	}
+	showObject(existing)
+
+	here := place{Dir: lib.Root}
+	var notes, created []string
+	if !lib.Plain {
+		var left int
+		captures, left = oneEquipment(reader, captures, night)
+		if captures == nil && left > 0 {
+			return session{}, fmt.Errorf("no camera or program was chosen")
+		}
+		if left > 0 {
+			notes = append(notes, fmt.Sprintf("Left out: %d from another camera or program", left))
+		}
+		var isNew bool
+		if here, isNew, err = choosePlace(reader, lib.Root, captures); err != nil {
+			return session{}, fmt.Errorf("could not read the library: %w", err)
+		}
+		if isNew {
+			created = append(created, here.String())
 		}
 	}
 
-	if similarFolder != "" && similarFolder != finalTargetFolder {
-		fmt.Println()
-		fmt.Printf("⚠️  An existing very similar folder was found: '%s'\n", similarFolder)
-		fmt.Printf("    The new standardized format is: '%s'\n", finalTargetFolder)
-		fmt.Println("\nWhat do you want to do?")
-		fmt.Println("  1) Use the existing folder as is and add the new session inside.")
-		fmt.Printf("  2) Rename the existing folder to '%s' and add the new session there.\n", finalTargetFolder)
-		fmt.Printf("  3) Ignore and create '%s' as a completely new folder.\n", finalTargetFolder)
+	name, err := chooseFolder(reader, here.Dir, targets)
+	if err != nil {
+		return session{}, fmt.Errorf("could not read the folder: %w", err)
+	}
+	targetRoot := filepath.Join(here.Dir, name)
+	if _, err := os.Stat(targetRoot); os.IsNotExist(err) {
+		created = append(created, name)
+	} else if err != nil {
+		return session{}, fmt.Errorf("could not read the folder: %w", err)
+	}
+	for _, src := range sources {
+		if pathsOverlap(src, targetRoot) {
+			return session{}, fmt.Errorf("the captures folder is, or contains, the destination: %s", src)
+		}
+	}
 
-		for {
-			fmt.Print("Choose an option (1/2/3) [1]: ")
-			resp := readInput(reader)
+	folders := []objectFolder{{here.String(), targetRoot}}
+	for _, f := range existing {
+		if filepath.Dir(f.Dir) != here.Dir {
+			folders = append(folders, f)
+			notes = append(notes, "You also have this object in "+f.String())
+		}
+	}
+	var names []string
+	for _, t := range targets {
+		names = append(names, t.Names...)
+	}
+	day := folderDate(night)
+	sessionPath := filepath.Join(strconv.Itoa(day.Year()), monthNames[int(day.Month())], fmt.Sprintf("Night_%02d", day.Day()))
+	s := session{
+		Root:         lib.Root,
+		BaseDir:      here.Dir,
+		TargetRoot:   targetRoot,
+		CapturePath:  filepath.Join(targetRoot, sessionPath),
+		RejectedPath: filepath.Join(here.Dir, "Rejected", name, sessionPath),
+		Night:        night,
+		Names:        names,
+		Captures:     captures,
+		New:          created,
+		Notes:        notes,
+		Folders:      folders,
+	}
+	return s, nil
+}
 
-			if resp == "" || resp == "1" {
-				finalTargetFolder = similarFolder
-				fmt.Printf("-> We will operate inside: '%s'\n", finalTargetFolder)
+// askNight proposes the most recent night of the photos or, without photos,
+// the last one. The others can be chosen by number.
+func askNight(reader *bufio.Reader, now time.Time, found []foundNight) time.Time {
+	proposed, _ := parseNight("", now)
+	showStep("Night", "The morning it ended, e.g. 12 feb or 12 feb 2025")
+	if len(found) > 0 {
+		proposed = found[0].Night
+		for i, n := range found {
+			if i == 9 {
+				showNote("... and %d older nights; type the date", len(found)-i)
+				found = found[:i]
 				break
-			} else if resp == "2" {
-				oldPath := filepath.Join(baseDir, similarFolder)
-				newPath := filepath.Join(baseDir, finalTargetFolder)
-				err := os.Rename(oldPath, newPath)
-				if err != nil {
-					fmt.Printf("-> Error renaming the folder: %v\n", err)
-					fmt.Println("-> We will operate with the original name for safety.")
-					finalTargetFolder = similarFolder
-				} else {
-					fmt.Printf("-> Folder successfully renamed to '%s'!\n", finalTargetFolder)
-				}
-				break
-			} else if resp == "3" {
-				fmt.Printf("-> We will create a new folder: '%s'\n", finalTargetFolder)
-				break
-			} else {
-				fmt.Println("Invalid option.")
 			}
+			showOption(i+1, nightLabel(n.Night), describe(n.Objects))
 		}
 	}
-
-	fmt.Println("\n----------------------------------------------")
-	fmt.Println("Enter the capture date. Options:")
-	ahora := time.Now()
-	hoyStr := fmt.Sprintf("%d %s", ahora.Day(), monthNames[int(ahora.Month())])
-	esteAñoStr := fmt.Sprintf("%d", ahora.Year())
-
-	fmt.Printf(" [Empty ENTER] -> Use today: %s (Year: %s)\n", hoyStr, esteAñoStr)
-	fmt.Printf(" '12 feb'      -> Use this date (Year: %s)\n", esteAñoStr)
-	fmt.Println(" '12 feb 2025' -> Use this date and year")
-	fmt.Print("Date: ")
-
-	finalDate := readInput(reader)
-	finalYear := esteAñoStr
-
-	if finalDate == "" {
-		finalDate = hoyStr
-	} else {
-		parts := strings.Split(finalDate, " ")
-		if len(parts) == 3 {
-			finalDate = fmt.Sprintf("%s %s", parts[0], parts[1])
-			if match, _ := regexp.MatchString(`^\d{4}$`, parts[2]); match {
-				finalYear = parts[2]
-			}
+	for {
+		answer := ask(reader, "Date "+paint(dim, "[Enter: "+nightLabel(proposed)+"]"))
+		night, err := proposed, error(nil)
+		if n, notNumber := strconv.Atoi(answer); notNumber == nil && n >= 1 && n <= len(found) {
+			night = found[n-1].Night
+		} else if answer != "" {
+			night, err = parseNight(answer, now)
 		}
+		if err == nil {
+			showOK("%s", nightLabel(night))
+			return night
+		}
+		showError("%v", err)
 	}
-
-	targetRoot := filepath.Join(baseDir, finalTargetFolder)
-
-	var finalDay, finalMonth string
-	parts := strings.Split(finalDate, " ")
-	if len(parts) >= 2 {
-		finalDay = parts[0]
-		// Zero-pad single-digit days (e.g. "5" -> "05")
-		if len(finalDay) == 1 {
-			finalDay = "0" + finalDay
-		}
-		// Capitalize the first letter of the month to enforce standard nomenclature
-		rawMonth := parts[1]
-		if len(rawMonth) > 0 {
-			finalMonth = strings.ToUpper(rawMonth[:1]) + strings.ToLower(rawMonth[1:])
-		} else {
-			finalMonth = rawMonth
-		}
-	} else {
-		finalDay = "00"
-		finalMonth = "Unknown"
-	}
-
-	capturePath := filepath.Join(targetRoot, finalYear, finalMonth, "Night_"+finalDay)
-
-	if _, err := os.Stat(capturePath); err == nil {
-		hasFiles := false
-		err = filepath.WalkDir(capturePath, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() && !strings.HasPrefix(d.Name(), ".") {
-				hasFiles = true
-				return filepath.SkipDir // detiene el escaneo
-			}
-			return nil
-		})
-
-		if hasFiles {
-			fmt.Println("\n" + strings.Repeat("=", 50))
-			fmt.Println("🚨 WARNING: EXISTING SESSION DETECTED 🚨")
-			fmt.Println(strings.Repeat("=", 50))
-			fmt.Printf("A capture for '%s' already exists on Night_%s of %s %s.\n", finalTargetFolder, finalDay, finalMonth, finalYear)
-			fmt.Printf("Path: %s\n", capturePath)
-			fmt.Println("In addition, the folder ALREADY CONTAINS FILES inside (photos, logs, etc).")
-			fmt.Println("Taking the same object, 2 times, on the exact same day is unusual.")
-
-			fmt.Print("\nAre you sure you want to mix new sessions on this date? (y/n) [n]: ")
-			resp := strings.ToLower(readInput(reader))
-			if resp != "y" {
-				fmt.Println("Operation canceled. (No folder was created or modified).")
-				fmt.Println("\nPress Enter to exit...")
-				readInput(reader)
-				return
-			}
-		}
-	}
-
-	// Create processing folders at the root (PixInsight, Final)
-	for _, folder := range processingSubfolders {
-		folderPath := filepath.Join(targetRoot, filepath.FromSlash(folder))
-		err := os.MkdirAll(folderPath, 0755)
-		if err != nil {
-			fmt.Printf("❌ Error creating processing subfolder %s: %v\n", folder, err)
-			return
-		}
-	}
-
-	// Create capture folders under the specific night (Lights, Flats, etc.)
-	for _, folder := range captureSubfolders {
-		folderPath := filepath.Join(capturePath, filepath.FromSlash(folder))
-		err := os.MkdirAll(folderPath, 0755)
-		if err != nil {
-			fmt.Printf("❌ Error creating capture subfolder %s: %v\n", folder, err)
-			return
-		}
-	}
-
-	// Create rejected mirror structure at baseDir level (sibling to object folders)
-	rejectedBase := filepath.Join(baseDir, "Rejected", finalTargetFolder, finalYear, finalMonth, "Night_"+finalDay)
-	for _, folder := range rejectedSubfolders {
-		folderPath := filepath.Join(rejectedBase, folder)
-		err := os.MkdirAll(folderPath, 0755)
-		if err != nil {
-			fmt.Printf("❌ Error creating rejected subfolder %s: %v\n", folder, err)
-			return
-		}
-	}
-
-	fmt.Println("\n✅ Structure successfully generated!")
-	fmt.Printf("📁 Target Root: %s\n", targetRoot)
-	fmt.Printf("📂 Processing folders: %s\n", strings.Join(processingSubfolders, ", "))
-	fmt.Printf("📁 Capture Path: %s\n", capturePath)
-	fmt.Printf("📂 Capture folders: %s\n", strings.Join(captureSubfolders, ", "))
-	fmt.Printf("🗑️  Rejected Path: %s\n", rejectedBase)
-
-	fmt.Print("\nDo you want to MOVE your files (Lights/Flats/Logs) to these new folders? (y/n) [n]: ")
-	respMove := strings.ToLower(readInput(reader))
-	if respMove == "y" {
-		fmt.Print("\nDrag your Lights FOLDER here (or leave empty to skip): ")
-		lightsSrc := cleanPath(readInput(reader))
-
-		fmt.Print("Drag your Flats FOLDER here (or leave empty to skip): ")
-		flatsSrc := cleanPath(readInput(reader))
-
-		fmt.Print("Drag your Logs FOLDER here (or leave empty to skip): ")
-		logsSrc := cleanPath(readInput(reader))
-
-		if lightsSrc != "" || flatsSrc != "" || logsSrc != "" {
-			hasDuplicates := false
-			if lightsSrc != "" && checkDuplicates(lightsSrc, filepath.Join(capturePath, "Lights")) {
-				hasDuplicates = true
-			}
-			if flatsSrc != "" && checkDuplicates(flatsSrc, filepath.Join(capturePath, "Flats")) {
-				hasDuplicates = true
-			}
-			if logsSrc != "" && checkDuplicates(logsSrc, filepath.Join(capturePath, "Logs")) {
-				hasDuplicates = true
-			}
-
-			if hasDuplicates {
-				fmt.Print("\n⚠️  WARNING: Possible duplicates detected in destination. They will be renamed by appending _1, _2... Do you wish to continue and duplicate them? (y/n) [n]: ")
-				respDup := strings.ToLower(readInput(reader))
-				if respDup != "y" {
-					fmt.Println("File move operation canceled.")
-					goto END_MOVE
-				}
-			}
-
-			fmt.Println("\nPreparing files to move...")
-			var totalBytes int64
-			var movedBytes int64
-
-			if lightsSrc != "" {
-				totalBytes += calculateTotalSize(lightsSrc)
-			}
-			if flatsSrc != "" {
-				totalBytes += calculateTotalSize(flatsSrc)
-			}
-			if logsSrc != "" {
-				totalBytes += calculateTotalSize(logsSrc)
-			}
-
-			fmt.Println("Starting transfer...")
-			var wg sync.WaitGroup
-
-			doneChan := make(chan bool)
-			go printProgressBar(&totalBytes, &movedBytes, doneChan)
-
-			if lightsSrc != "" {
-				wg.Add(1)
-				go moveFiles(lightsSrc, filepath.Join(capturePath, "Lights"), &wg, &movedBytes)
-			}
-			if flatsSrc != "" {
-				wg.Add(1)
-				go moveFiles(flatsSrc, filepath.Join(capturePath, "Flats"), &wg, &movedBytes)
-			}
-			if logsSrc != "" {
-				wg.Add(1)
-				go moveFiles(logsSrc, filepath.Join(capturePath, "Logs"), &wg, &movedBytes)
-			}
-
-			wg.Wait()
-			doneChan <- true
-
-			fmt.Printf("\rProgress: [==================================================] 100%% | ETA: 0s          \n")
-			fmt.Println("\nMove process completed!")
-		}
-	}
-
-END_MOVE:
-	fmt.Println("\nPress Enter to exit...")
-	readInput(reader)
 }

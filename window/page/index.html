@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>AstroSession</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-file-drop-target>
+<header>
+  <nav class="tabs" aria-label="View">
+    <button id="tabT" aria-current="page">Transfer</button>
+    <button id="tabC" aria-current="false">Collection</button>
+  </nav>
+  <button id="root" class="link" title="Where your objects are kept"></button>
+</header>
+<main id="main" tabindex="-1"></main>
+<footer id="foot" hidden></footer>
+<dialog id="ask" aria-labelledby="askTitle"></dialog>
+<div id="live" class="sr" aria-live="polite"></div>
+<div class="veil" aria-hidden="true"><p>Drop it here</p></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

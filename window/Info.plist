@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleName</key><string>AstroSession</string>
+	<key>CFBundleExecutable</key><string>AstroSession</string>
+	<key>CFBundleIdentifier</key><string>io.github.codergo93.astrosession</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>CFBundleIconFile</key><string>icon</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSRemovableVolumesUsageDescription</key><string>To read your photos and file them in your drive.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>To read the photos of an ASIAIR in your network.</string>
+</dict>
+</plist>

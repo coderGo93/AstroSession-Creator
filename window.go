@@ -1,0 +1,961 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// desk is what the window does. It plans and moves with the same functions as
+// the terminal; here there is only what several objects at once need. It does
+// not know about the window library, so that it can be tested without it.
+type desk struct {
+	mu      sync.Mutex // one thing at a time
+	start   string
+	now     func() time.Time
+	memory  memory
+	talk    *dialog
+	onStep  func(Step)
+	lib     library
+	existed bool // the library was there, so if it is not, its drive is missing
+	sources []string
+	logs    logsFolder
+	found   []capture
+	remarks []string // about the folders that were read
+	nights  []foundNight
+	future  int
+	items   []*item
+}
+
+// gear is a program and a camera.
+type gear struct{ program, camera string }
+
+func gearOf(c capture) gear { return gear{c.Program, c.Camera} }
+
+// item is one object of the night taken with one gear.
+type item struct {
+	gear    gear
+	objects map[string]bool // as the files name it
+	targets []target
+	left    bool // the user left it out
+	s       session
+	p       plan
+}
+
+// newDesk makes the window the screen of the program.
+func newDesk(start, memoryFile string, now func() time.Time, answer func(prompt) (string, bool)) *desk {
+	d := &desk{start: start, now: now, memory: loadMemory(memoryFile), talk: &dialog{answer: answer}}
+	d.talk.forget()
+	screen = d.talk
+	return d
+}
+
+// connected fails if the drive of the library is not there. Otherwise its
+// missing folder would look like a new library.
+func (d *desk) connected() error {
+	d.existed = d.existed || isFolder(d.lib.Root)
+	if d.existed && !isFolder(d.lib.Root) || !isFolder(filepath.Dir(d.lib.Root)) {
+		return fmt.Errorf("the folder of your objects is not there: %s. Connect its drive and try again", d.lib.Root)
+	}
+	return nil
+}
+
+// Near is the folder where the dialog to choose photos, logs or library opens:
+// next to what is in use, or else where the program is.
+func (d *desk) Near(what string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var places []string
+	beside := func(dirs []string) {
+		for _, dir := range dirs {
+			places = append(places, filepath.Dir(dir))
+		}
+	}
+	switch what {
+	case "library":
+		if d.lib.Root != "" {
+			beside([]string{d.lib.Root})
+		}
+	case "logs":
+		if d.logs.Path != "" {
+			places = append(places, d.logs.Path)
+		}
+		places = append(places, d.sources...)
+	default:
+		beside(d.sources)
+		for _, o := range d.memory.Recent {
+			beside(o.Captures)
+		}
+	}
+	for _, dir := range append(places, d.start) {
+		if isFolder(dir) {
+			return dir
+		}
+	}
+	return ""
+}
+
+// Home is where the objects are kept.
+type Home struct {
+	Root     string // "" if it has to be chosen
+	Searched string
+	Others   []string // folders with photos used before, or a connected ASIAIR
+}
+
+// Open finds the library: near the program or, if not, the last one used.
+func (d *desk) Open() Home {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, dir := range []string{d.start, d.memory.Library} {
+		if !isFolder(dir) {
+			continue
+		}
+		if root, isLibrary, err := rootIn(dir); err == nil && root != "" {
+			d.keepIn(root, isLibrary)
+			break
+		}
+	}
+	return d.home()
+}
+
+func (d *desk) keepIn(root string, isLibrary bool) {
+	d.lib, d.existed = library{Root: root, Plain: !isLibrary}, isFolder(root)
+	d.items = nil
+	if d.memory.Library != root {
+		d.memory.Library = root
+		d.memory.save()
+	}
+}
+
+func (d *desk) home() Home {
+	h := Home{Root: d.lib.Root, Searched: d.start}
+	for _, o := range d.offers() {
+		h.Others = append(h.Others, o.String())
+	}
+	return h
+}
+
+func (d *desk) offers() []offer {
+	return d.memory.offers(findASIAIR(drives, 3*time.Second), d.lib.Root)
+}
+
+// UseLibrary keeps the objects in the library that dir has. Without one, it
+// starts a new one there only if create is set; the folder itself is created
+// with the first transfer.
+func (d *desk) UseLibrary(dir string, create bool) (Home, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	dir = cleanPath(dir, runtime.GOOS)
+	if !isFolder(dir) {
+		return d.home(), fmt.Errorf("%s is not a folder", dir)
+	}
+	root, isLibrary, err := rootIn(dir)
+	if err != nil {
+		return d.home(), err
+	}
+	if root == "" {
+		if !create {
+			return Home{Searched: dir}, nil
+		}
+		root, isLibrary = filepath.Join(dir, libraryName), true
+	}
+	d.keepIn(root, isLibrary)
+	return d.home(), nil
+}
+
+// Mark is a stretch of the night; Object is -1 for the flats.
+type Mark struct {
+	Object   int
+	From, To float64
+}
+
+// Amount is a filter and exposure, or the total of a filter.
+type Amount struct {
+	Name, Time string
+	Count      int
+	Fraction   float64
+}
+
+// Object is one line of the review.
+type Object struct {
+	Title, Gear, Hours, Before, To string
+	Lights, Flats, Logs            int
+	Left                           bool // the user left it out
+	Filters                        []Amount
+	Warnings, Notes                []string
+}
+
+// Review is a night, ready to be transferred.
+type Review struct {
+	Sources, Others []string
+	Photos          int // in the folders, of any type
+	Remarks         []string
+	Night           string
+	Nights          []string
+	Current         int
+	Size            string
+	Hours           []string
+	Marks           []Mark
+	Objects         []Object
+	Logs            string
+	Answered        bool // something was asked, so it can be changed
+}
+
+// Read reads the dropped folders. Without them, it uses the first place known
+// to have photos.
+func (d *desk) Read(paths []string) (Review, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lib.Root == "" {
+		return Review{}, errors.New("choose first where your objects are kept")
+	}
+	if err := d.connected(); err != nil {
+		return Review{}, err
+	}
+	if len(paths) > 0 {
+		for i := range paths {
+			paths[i] = cleanPath(paths[i], runtime.GOOS)
+		}
+		if err := d.read(offer{Captures: absolute(paths)}); err != nil {
+			return Review{}, err
+		}
+		return d.review(0)
+	}
+	for _, o := range d.offers() {
+		if d.read(o) == nil && len(d.nights) > 0 {
+			break
+		}
+	}
+	return d.review(0)
+}
+
+// read replaces what was read only if every folder can be used.
+func (d *desk) read(o offer) error {
+	logs := logsFolder{Asked: true}
+	if isFolder(o.Logs) {
+		logs.Path = o.Logs
+	}
+	places, err := d.lib.places()
+	if err != nil {
+		return fmt.Errorf("could not read the library: %w", err)
+	}
+	var found []capture
+	var remarks []string
+	ignored := 0
+	seen := make(map[string]bool)
+	for _, dir := range o.Captures {
+		if contains(dir, d.lib.Root) {
+			return errors.New("that folder contains the destination; use the one with the originals")
+		}
+		for _, p := range places {
+			if pathsOverlap(p.Dir, dir) {
+				return errors.New("those photos are already filed in your library")
+			}
+		}
+		res, err := scanWithProgress(dir, d.now().Location())
+		if err != nil {
+			return fmt.Errorf("could not read the whole folder, so it was not used: %w", err)
+		}
+		for _, c := range res.Captures {
+			if key := realPath(c.Path); !seen[key] {
+				seen[key] = true
+				found = append(found, c)
+			}
+		}
+		if n := len(res.Unreadable); n > 0 {
+			remarks = append(remarks, fmt.Sprintf("%s could not be read and will stay where they are, such as %s", plural(n, "FITS file"), res.Unreadable[0]))
+		}
+		ignored += res.Ignored
+		if logs.Path == "" {
+			logs.Path = logsNear(dir, res.Captures)
+		}
+	}
+	if len(found) == 0 && ignored > 0 {
+		remarks = append(remarks, fmt.Sprintf("There are no FITS photos there, only %s of other types", plural(ignored, "file")))
+	}
+	d.sources, d.logs, d.remarks = o.Captures, logs, remarks
+	d.talk.forget()
+	d.use(found)
+	return nil
+}
+
+func (d *desk) use(found []capture) {
+	d.found, d.items = found, nil
+	d.nights, d.future = nightsWithLights(found, d.now())
+}
+
+// Look reviews another night of the same folders.
+func (d *desk) Look(night int) (Review, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.review(night)
+}
+
+// AskAgain forgets the answers and reviews the night again.
+func (d *desk) AskAgain(night int) (Review, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.talk.forget()
+	return d.review(night)
+}
+
+// UseLogs takes the logs from dir.
+func (d *desk) UseLogs(dir string, night int) (Review, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if dir = cleanPath(dir, runtime.GOOS); !isFolder(dir) {
+		return Review{}, fmt.Errorf("%s is not a folder", dir)
+	}
+	d.logs.Path = dir
+	return d.review(night)
+}
+
+func (d *desk) review(night int) (Review, error) {
+	if err := d.connected(); err != nil {
+		return Review{}, err
+	}
+	r := Review{Sources: d.sources, Photos: len(d.found), Remarks: append([]string{}, d.remarks...), Logs: d.logs.Path, Current: night}
+	for _, o := range d.offers() {
+		if o.String() != (offer{Captures: d.sources}).String() {
+			r.Others = append(r.Others, o.String())
+		}
+	}
+	if d.future > 0 {
+		r.Remarks = append(r.Remarks, fmt.Sprintf("%s with a future date. Check the clock of the computer that took them", plural(d.future, "photo")))
+	}
+	d.items = nil
+	if len(d.nights) == 0 {
+		if len(d.found) > 0 {
+			r.Remarks = append(r.Remarks, "None of the photos is a light with a date, so there is nothing to transfer")
+		}
+		return r, nil
+	}
+	if night < 0 || night >= len(d.nights) {
+		return r, errors.New("that night is not in the photos")
+	}
+	when := d.nights[night].Night
+	for _, n := range d.nights {
+		r.Nights = append(r.Nights, spokenNight(n.Night))
+	}
+	r.Night = spokenNight(when)
+
+	items := d.identify(when)
+	for _, it := range items {
+		if it.left {
+			continue
+		}
+		if err := d.plan(it, when); err != nil {
+			return r, err
+		}
+	}
+	d.items = items
+	r.Answered = len(d.talk.answered) > 0
+	d.describe(&r, when)
+	return r, nil
+}
+
+func isLightOf(c capture, night time.Time) bool {
+	return c.Kind == kindLight && !c.Conflict && c.Night.Equal(night)
+}
+
+// identify lists the objects of the night. Names of the same object, such as
+// "M 101" and "M101", make one.
+func (d *desk) identify(when time.Time) []*item {
+	lights := filter(d.found, func(c capture) bool { return isLightOf(c, when) })
+	var gears []gear
+	seen := make(map[gear]bool)
+	for _, c := range lights {
+		if g := gearOf(c); !seen[g] {
+			seen[g] = true
+			gears = append(gears, g)
+		}
+	}
+	var items []*item
+	for _, g := range gears {
+		first := len(items)
+		groups := groupBy(filter(lights, func(c capture) bool { return gearOf(c) == g }), func(c capture) string { return c.Object })
+		sort.SliceStable(groups, func(i, j int) bool { return groups[i].Count > groups[j].Count })
+		for _, group := range groups {
+			about := group.Name
+			if about == "" {
+				about = plural(group.Count, "light") + " without the name of the object"
+			}
+			d.talk.start("name\n"+group.Name, about)
+			it := &item{gear: g, objects: map[string]bool{group.Name: true}}
+			it.left = d.leaves(func() {
+				targets, ok := []target(nil), false
+				if group.Name != "" {
+					targets, ok = resolveTyped(nil, group.Name)
+				}
+				if !ok {
+					targets = askTargets(nil, nil)
+				}
+				it.targets = targets
+			})
+			if other := sameTargets(items[first:], it); other != nil {
+				other.objects[group.Name] = true
+				for n := range other.targets {
+					for _, t := range it.targets {
+						if other.targets[n].is(t.Names[0]) {
+							other.targets[n].Names = append(other.targets[n].Names, t.Names...)
+						}
+					}
+				}
+				continue
+			}
+			items = append(items, it)
+		}
+	}
+	// In the order of the night, as the strip shows them.
+	began := make(map[*item]time.Time)
+	for _, c := range lights {
+		for _, it := range items {
+			if it.gear == gearOf(c) && it.objects[c.Object] && !c.Taken.IsZero() && (began[it].IsZero() || c.Taken.Before(began[it])) {
+				began[it] = c.Taken
+			}
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return began[items[i]].Before(began[items[j]]) })
+	return items
+}
+
+func sameTargets(items []*item, it *item) *item {
+	if it.left {
+		return nil
+	}
+	for _, other := range items {
+		same := !other.left && len(other.targets) == len(it.targets)
+		for _, t := range it.targets {
+			same = same && containsTarget(other.targets, t)
+		}
+		if same {
+			return other
+		}
+	}
+	return nil
+}
+
+// leaves runs a part of the planning and reports whether the user left the
+// object out.
+func (d *desk) leaves(f func()) (left bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, left = r.(leftOut); !left {
+				panic(r)
+			}
+		}
+	}()
+	f()
+	return false
+}
+
+// plan finds the folder and the files of an item. It changes nothing.
+func (d *desk) plan(it *item, when time.Time) (err error) {
+	d.talk.start(fmt.Sprintf("plan\n%v\n%v\n%s", when, it.gear, sessionFolder(it.targets)), sessionFolder(it.targets))
+	// Only what can belong to it, so that the engine has less to ask.
+	captures := filter(d.found, func(c capture) bool {
+		return gearOf(c) == it.gear && !(isLightOf(c, when) && !it.objects[c.Object])
+	})
+	it.left = d.leaves(func() {
+		if it.s, err = newSession(nil, d.lib, captures, d.sources, when, it.targets); err != nil {
+			return
+		}
+		d.talk.messages = nil
+		logs := d.logs
+		it.p = makePlan(nil, it.s, &logs)
+		for _, m := range d.talk.problems() { // those that no question showed
+			it.p.Warnings = append(it.p.Warnings, warning{Text: m.Text})
+		}
+	})
+	lights := 0
+	for _, j := range it.p.Jobs {
+		if filepath.Base(j.DestDir) == kindLight {
+			lights++
+		}
+	}
+	it.left = it.left || lights == 0 // an answer discarded them
+	return err
+}
+
+// describe fills in what the page shows of the items.
+func (d *desk) describe(r *Review, when time.Time) {
+	several := false
+	files := make(map[string]int64)
+	for _, it := range d.items {
+		several = several || it.gear != d.items[0].gear
+		o := Object{Left: it.left, Title: d.title(it), Gear: gearName(it.gear)}
+		if it.left {
+			r.Objects = append(r.Objects, o)
+			continue
+		}
+		details := make(map[string]detail)
+		seconds := 0.0
+		for _, j := range it.p.Jobs {
+			files[j.Src] = j.Size
+			switch filepath.Base(j.DestDir) {
+			case kindLight:
+				o.Lights++
+				seconds += j.Exposure
+				t := details[j.Label]
+				details[j.Label] = detail{t.Count + 1, t.Seconds + j.Exposure}
+			case kindFlat:
+				o.Flats++
+			default:
+				o.Logs++
+			}
+		}
+		labels := make([]string, 0, len(details))
+		for label := range details {
+			labels = append(labels, label)
+		}
+		sort.Strings(labels)
+		for _, label := range labels {
+			o.Filters = append(o.Filters, Amount{Name: label, Time: formatHours(details[label].Seconds), Count: details[label].Count})
+		}
+		o.Hours, o.To = formatHours(seconds), it.s.CapturePath
+		o.Before = nightsBefore(it.s)
+		for _, c := range destinationCautions(it.s, it.p.Jobs) {
+			if strings.HasPrefix(c, "NEW folder") {
+				o.Notes = append(o.Notes, c)
+			} else {
+				o.Warnings = append(o.Warnings, c)
+			}
+		}
+		for _, w := range it.p.Warnings {
+			text := w.Text
+			if len(w.Files) > 0 {
+				text += " " + w.Files[0]
+				if more := len(w.Files) - 1; more > 0 {
+					text += fmt.Sprintf(" and %d more", more)
+				}
+			}
+			o.Warnings = append(o.Warnings, text)
+		}
+		o.Notes = append(o.Notes, it.p.Notes...)
+		r.Objects = append(r.Objects, o)
+	}
+	if !several {
+		for i := range r.Objects {
+			r.Objects[i].Gear = ""
+		}
+	}
+	var size int64
+	for _, s := range files {
+		size += s
+	}
+	r.Size = formatSize(size)
+	stray := filter(d.found, func(c capture) bool {
+		for _, it := range d.items {
+			if it.gear == gearOf(c) {
+				return false
+			}
+		}
+		return c.Kind == kindFlat && c.Night.Equal(when)
+	})
+	if len(stray) > 0 {
+		r.Remarks = append(r.Remarks, fmt.Sprintf("%s left out: they are from another camera or program", plural(len(stray), "flat")))
+	}
+	r.Hours, r.Marks = d.strip(when)
+}
+
+func (d *desk) title(it *item) string {
+	if it.s.TargetRoot != "" {
+		return filepath.Base(it.s.TargetRoot)
+	}
+	if len(it.targets) > 0 {
+		return sessionFolder(it.targets)
+	}
+	for name := range it.objects {
+		return displayName(name)
+	}
+	return ""
+}
+
+func gearName(g gear) string {
+	program := map[string]string{programNINA: "N.I.N.A.", programASIAIR: "ASIAIR"}[g.program]
+	var parts []string
+	for _, s := range []string{program, cameraFolder(g.camera)} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// nightsBefore tells how many other nights the object has. This one may be
+// there already, after a transfer that was interrupted.
+func nightsBefore(s session) string {
+	here, err := filepath.Rel(s.TargetRoot, s.CapturePath)
+	count := 0
+	for i, f := range s.Folders {
+		nights, listErr := countNights(f.Dir)
+		if listErr != nil && i == 0 {
+			continue // a new object
+		}
+		for _, n := range nights {
+			if i > 0 || err != nil || n.Folder != filepath.ToSlash(here) {
+				count++
+			}
+		}
+	}
+	if count == 0 {
+		return ""
+	}
+	return plural(count, "night")
+}
+
+// strip places the photos of the night from 18:00 to 09:00, or as far as they
+// need.
+func (d *desk) strip(when time.Time) (hours []string, marks []Mark) {
+	var shots []capture
+	for _, c := range d.found {
+		if c.Night.Equal(when) && !c.Conflict && !c.Taken.IsZero() && (c.Kind == kindLight || c.Kind == kindFlat) {
+			shots = append(shots, c)
+		}
+	}
+	if len(shots) == 0 {
+		return nil, nil
+	}
+	sort.SliceStable(shots, func(i, j int) bool { return shots[i].Taken.Before(shots[j].Taken) })
+	day := shots[0].Taken
+	if day.Hour() < 12 {
+		day = day.AddDate(0, 0, -1)
+	}
+	at := func(hour int) time.Time {
+		return time.Date(day.Year(), day.Month(), day.Day(), hour, 0, 0, 0, day.Location())
+	}
+	from, to := 18, 33
+	for shots[0].Taken.Before(at(from)) {
+		from -= 3
+	}
+	for !shots[len(shots)-1].Taken.Before(at(to)) {
+		to += 3
+	}
+	for h := from; h <= to; h += 3 {
+		hours = append(hours, fmt.Sprintf("%02d:00", h%24))
+	}
+	place := func(t time.Time) float64 {
+		return min(float64(t.Sub(at(from)))/float64(at(to).Sub(at(from))), 1)
+	}
+	for _, c := range shots {
+		who := -1
+		if c.Kind == kindLight {
+			for i, it := range d.items {
+				if it.gear == gearOf(c) && it.objects[c.Object] {
+					who = i
+				}
+			}
+		}
+		begin, end := place(c.Taken), place(c.Taken.Add(time.Duration(max(c.Exposure, 60)*float64(time.Second))))
+		if n := len(marks); n > 0 && marks[n-1].Object == who && begin-marks[n-1].To < 0.012 {
+			marks[n-1].To = max(marks[n-1].To, end)
+			continue
+		}
+		marks = append(marks, Mark{who, begin, end})
+	}
+	return hours, marks
+}
+
+// spokenNight is "11 to 12 March 2026".
+func spokenNight(night time.Time) string {
+	end := folderDate(night)
+	if night.Month() == end.Month() {
+		return fmt.Sprintf("%d to %d %s %d", night.Day(), end.Day(), end.Month(), end.Year())
+	}
+	return fmt.Sprintf("%d %s to %d %s %d", night.Day(), night.Month(), end.Day(), end.Month(), end.Year())
+}
+
+// batch returns the plans of the chosen items, in order. A flat or a log is
+// shared by the objects of the night: every one gets a copy, and the original
+// leaves with the last, if nothing that stays in the source needs it.
+func (d *desk) batch(chosen []int) ([]*item, error) {
+	var items []*item
+	used := make(map[int]bool)
+	for _, n := range chosen {
+		if n < 0 || n >= len(d.items) || used[n] || d.items[n].left {
+			return nil, errors.New("that object is not in the review")
+		}
+		used[n] = true
+		it := *d.items[n]
+		it.p.Jobs = append([]copyJob{}, it.p.Jobs...)
+		items = append(items, &it)
+	}
+	if len(items) == 0 {
+		return nil, errors.New("choose at least one object")
+	}
+	when := items[0].s.Night
+	staying := filter(d.found, func(c capture) bool {
+		if c.Kind != kindLight || c.Conflict || c.Night.IsZero() {
+			return false
+		}
+		for _, it := range items {
+			if c.Night.Equal(when) && it.gear == gearOf(c) && it.objects[c.Object] {
+				return false
+			}
+		}
+		return true
+	})
+	nightOfFile := make(map[string]time.Time)
+	for _, c := range d.found {
+		nightOfFile[c.Path] = c.Night
+	}
+	last := make(map[string]int)
+	for i, it := range items {
+		for _, j := range it.p.Jobs {
+			last[j.Src] = i
+		}
+	}
+	for i, it := range items {
+		for n := range it.p.Jobs {
+			j := &it.p.Jobs[n]
+			kind := filepath.Base(j.DestDir)
+			if kind == kindLight {
+				j.Keep = false
+				continue
+			}
+			j.Keep = last[j.Src] != i
+			for _, c := range staying {
+				switch kind {
+				case kindFlat:
+					j.Keep = j.Keep || gearOf(c) == it.gear && (c.Night.Equal(when) || c.Night.Equal(nightOfFile[j.Src]))
+				default:
+					j.Keep = j.Keep || c.Night.Equal(when)
+				}
+			}
+		}
+	}
+	return items, nil
+}
+
+// Missing returns the space that the chosen objects lack, or "".
+func (d *desk) Missing(chosen []int) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	items, err := d.batch(chosen)
+	if err != nil {
+		return "", err
+	}
+	return d.missing(items), nil
+}
+
+func (d *desk) missing(items []*item) string {
+	var jobs []copyJob
+	for _, it := range items {
+		jobs = append(jobs, it.p.Jobs...)
+	}
+	if short := missingSpace(items[0].s, jobs); short > 0 {
+		return formatSize(short)
+	}
+	return ""
+}
+
+// Step is the progress of a transfer.
+type Step struct {
+	Object   int
+	Fraction float64 // of all the objects
+	Text     string
+	Done     bool // this object
+}
+
+// Arrived is an object that was transferred.
+type Arrived struct{ Title, Total string }
+
+// Result is how a transfer ended.
+type Result struct {
+	OK       bool
+	Arrived  []Arrived
+	Files    int
+	Left     int // lights that are still in the source
+	Folder   string
+	Problems []string
+}
+
+// Transfer moves the chosen objects one after another, and stops at the first
+// one with a problem.
+func (d *desk) Transfer(chosen []int) (Result, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	items, err := d.batch(chosen)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := d.connected(); err != nil {
+		return Result{}, err
+	}
+	if short := d.missing(items); short != "" {
+		return Result{}, fmt.Errorf("not enough space: %s are missing on the destination drive. Nothing was moved", short)
+	}
+	d.items = nil // this review is over, whatever happens
+	sizes := make([]int64, len(items))
+	var total, before int64
+	for i, it := range items {
+		for _, j := range it.p.Jobs {
+			sizes[i] += j.Size
+		}
+		total += sizes[i]
+	}
+	step := func(s Step) {
+		if d.onStep != nil {
+			d.onStep(s)
+		}
+	}
+	reading := d.talk.onProgress
+	defer func() { d.talk.onProgress = reading }()
+	out := Result{OK: true}
+	for i, it := range items {
+		d.talk.start("", "")
+		d.talk.onProgress = func(fraction float64, text string) {
+			if text == removingText {
+				fraction = 1
+			}
+			step(Step{chosen[i], (float64(before) + fraction*float64(sizes[i])) / float64(max(total, 1)), text, false})
+		}
+		if err := d.connected(); err != nil { // creating its folders would hide that it is gone
+			showError("%v", err)
+			out.OK = false
+		} else {
+			out.OK = carryOut(it.s, it.p)
+			d.existed = d.existed || out.OK
+		}
+		d.talk.onProgress = reading
+		out.Problems = append(out.Problems, d.troubles()...)
+		if !out.OK {
+			break
+		}
+		before += sizes[i]
+		out.Files += len(it.p.Jobs)
+		out.Folder = it.s.CapturePath
+		out.Arrived = append(out.Arrived, Arrived{filepath.Base(it.s.TargetRoot), totalOf(it.s)})
+		step(Step{chosen[i], float64(before) / float64(max(total, 1)), "", true})
+	}
+	if len(out.Arrived) > 0 {
+		d.memory.remember(offer{d.sources, d.logs.Path})
+	}
+	d.talk.start("", "")
+	d.use(rescan(d.sources, d.now().Location()))
+	for _, n := range d.nights {
+		for _, g := range n.Objects {
+			out.Left += g.Count
+		}
+	}
+	return out, nil
+}
+
+// troubles returns what went wrong, with the details that follow each problem.
+func (d *desk) troubles() []string {
+	var out []string
+	inside := false
+	for _, m := range d.talk.messages {
+		switch m.Kind {
+		case "warning", "error":
+			out, inside = append(out, m.Text), true
+		case "note":
+			if inside {
+				out = append(out, m.Text)
+			}
+		default:
+			inside = false
+		}
+	}
+	return out
+}
+
+// totalOf is what the object has now, in every place.
+func totalOf(s session) string {
+	sum := 0.0
+	if all, err := existingExposures(s.Folders, nil); err == nil {
+		for _, seconds := range all {
+			sum += seconds
+		}
+	}
+	nights := 0
+	for _, f := range s.Folders {
+		list, err := countNights(f.Dir)
+		if err != nil {
+			return ""
+		}
+		nights += len(list)
+	}
+	if sum == 0 {
+		return plural(nights, "night")
+	}
+	return formatHours(sum) + " in " + plural(nights, "night")
+}
+
+// Kept is an object of the collection.
+type Kept struct {
+	Name, Hours, Last string
+	Nights            int
+	Filters           []Amount
+	NoFlats           []string
+}
+
+// Collection is everything the user has.
+type Collection struct {
+	Root, Hours string
+	Lights      int
+	Objects     []Kept
+}
+
+// Collection reads the whole library and changes nothing.
+func (d *desk) Collection() (Collection, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c := Collection{Root: d.lib.Root}
+	if err := d.connected(); err != nil {
+		return c, err
+	}
+	places, err := d.lib.places()
+	if err != nil {
+		return c, err
+	}
+	all, _, err := readCollection(places, func(int) {})
+	if err != nil {
+		return c, err
+	}
+	longest, sum := 1.0, 0.0
+	for _, o := range all {
+		sum += o.hours()
+		for _, p := range o.Places {
+			for _, seconds := range p.Time {
+				longest = max(longest, seconds)
+			}
+		}
+	}
+	for _, o := range all {
+		k := Kept{Name: o.Name, Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats}
+		for _, p := range o.Places {
+			c.Lights += p.Lights
+			names := make([]string, 0, len(p.Time))
+			for name := range p.Time {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				label := filterName(name)
+				if len(o.Places) > 1 {
+					label += ", " + filepath.Dir(p.Place)
+				}
+				k.Filters = append(k.Filters, Amount{Name: label, Time: formatHours(p.Time[name]), Fraction: p.Time[name] / longest})
+			}
+		}
+		c.Objects = append(c.Objects, k)
+	}
+	c.Hours = formatHours(sum)
+	return c, nil
+}
+
+// Show opens a folder of the library in Finder or Explorer.
+func (d *desk) Show(path string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lib.Root == "" || !contains(d.lib.Root, path) {
+		return errors.New("that folder is not in the library")
+	}
+	return openFolder(path)
+}

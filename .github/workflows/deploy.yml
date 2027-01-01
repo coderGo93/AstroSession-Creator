@@ -5,49 +5,87 @@ on:
     tags:
       - 'v*'
 
+env:
+  GO_VERSION: '1.27.x' # older versions make Apple Silicon binaries that macOS 27 rejects
+
 jobs:
-  build:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go test ./...
+
+  mac-app:
+    name: macOS window
+    runs-on: macos-latest # the window needs the macOS SDK
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build the app (Intel and Apple Silicon)
+        run: |
+          window/bundle.sh dist "$GITHUB_REF_NAME"
+          ditto -c -k --keepParent dist/AstroSession.app AstroSession_mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: AstroSession_mac.zip
+          if-no-files-found: error
+
+  release:
     name: Build & Deploy
+    needs: [test, mac-app]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version: '1.22.x'
-          
-      - name: Compile Windows (x64)
-        env:
-          GOOS: windows
-          GOARCH: amd64
-        run: go build -o AstroSession-Creator_windows_x64.exe .
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
 
-      - name: Compile Linux (x64)
-        env:
-          GOOS: linux
-          GOARCH: amd64
-        run: go build -o AstroSession-Creator_linux_x64 .
+      - name: Compile the Windows window
+        env: { GOOS: windows, GOARCH: amd64, CGO_ENABLED: 0 }
+        run: go build -tags "window production" -trimpath -ldflags "-s -w -H windowsgui" -o AstroSession_windows_x64.exe .
 
-      - name: Compile macOS (Intel)
-        env:
-          GOOS: darwin
-          GOARCH: amd64
-        run: go build -o AstroSession-Creator_mac_intel .
-        
+      - name: Compile the terminal versions
+        env: { CGO_ENABLED: 0 }
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o AstroSession-Creator_windows_x64.exe .
+          GOOS=linux GOARCH=amd64 go build -o AstroSession-Creator_linux_x64 .
+          GOOS=darwin GOARCH=amd64 go build -o AstroSession-Creator_mac_intel .
+          GOOS=darwin GOARCH=arm64 go build -o AstroSession-Creator_mac_silicon .
+
       - name: Auto-Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: "Release ${{ github.ref_name }}"
           make_latest: true
+          fail_on_unmatched_files: true
           files: |
+            AstroSession_mac.zip
+            AstroSession_windows_x64.exe
             AstroSession-Creator_windows_x64.exe
             AstroSession-Creator_linux_x64
             AstroSession-Creator_mac_intel
+            AstroSession-Creator_mac_silicon
+            AstroSession.command
+            AstroSession.bat
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

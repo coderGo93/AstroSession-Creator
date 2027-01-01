@@ -1,32 +1,75 @@
 # AstroSession Creator
 
-AstroSession Creator is an ultra-fast, standalone CLI tool written in Go that automates the creation of folder structures for astrophotography sessions. It intelligently queries the CDS Sesame/SIMBAD API to resolve common and technical names for celestial objects, preventing duplicate captures and organizing your post-processing pipeline.
+AstroSession Creator is a fast, standalone program written in Go that creates the folders of an astrophotography session and moves the captures from N.I.N.A. or ASIAIR into them. It knows the different names of each object, so the same one never ends up in two folders.
 
 ## Features
-- **Intelligent Naming**: Automatically queries SIMBAD for common conversational names (e.g. converting `M81 M82` into `M81_M82 (Bode's & Cigar Galaxies)`).
-- **Concurrent File Mover**: Quickly transfers gigabytes of your Flat and Light frames directly into their target directories using multi-threaded goroutines, with real-time ETA progress bars.
-- **Stand-Alone**: Zero dependencies. No Python, no `astroquery` pip modules. Just a single executable file you can run natively on macOS, Linux, or Windows.
-- **Duplicate Safety**: Automatically detects previously existing sessions and cleanly appends suffixes to avoid data overwrite.
+- **A Window, or the Terminal**: On macOS and Windows, drag your photos folder to the window (or click to choose it), check what it found and press one button. It follows the light or dark theme of your system. The terminal version does the same work, also on Linux.
+- **The Night at a Glance**: The window shows when each object was photographed, and transfers all the objects of the night together.
+- **Intelligent Naming**: A built-in catalog of thousands of objects (Messier, NGC, IC, Caldwell, Sharpless, Barnard, LDN, LBN, vdB, Arp, Abell...) knows their other names, so `C32`, `NGC 4631` and `Whale Galaxy` go to the same folder. It works offline, suggests corrections for typos, and asks SIMBAD, NED and VizieR for anything else.
+- **One-Folder Import**: Drag the folder written by N.I.N.A. or ASIAIR. The FITS headers tell lights from flats, and only the night, object and camera of your session are used. Logs are filtered by night too.
+- **Verified Move**: On the same drive files are moved instantly. To another drive they are copied, read back and compared, and only then are the originals removed. Anything that fails stays where it was, and existing files are never replaced.
+- **Stand-Alone**: No Python, no `astroquery` pip modules, nothing to install. The window uses the web engine that macOS and Windows already have (on a Windows without WebView2, it offers to install it).
+- **Preview First**: Shows the folders, files, sizes and warnings before doing anything. Nothing is created or moved until you confirm.
+- **One Launcher for Everything**: Next to an `AstroPhotography` folder, it reads the capture program and camera from the photos and picks the folder. It asks only for what the photos do not say, and points out every new folder before creating it.
+- **Mostly Enter**: It finds a connected ASIAIR drive, remembers the folders used in each computer, and proposes the night and the object from the photos. When it finishes, it offers the next object.
+- **Exposure and Flats**: The preview adds up the hours per filter, tonight and in total, and warns about filters without flats.
+- **Your Whole Collection**: Open the Collection tab, or type `all` in the terminal when it asks for the photos, to see every object with its nights, hours per filter and nights without flats. It only reads.
+- **What You Have**: It shows how many objects and nights you have when it opens, and the nights of the object you choose.
+- **History**: `AstroSession history.csv`, next to your objects, records where every file came from and where it went.
+- **All Your Sessions**: If an object was captured with several programs or cameras, `PixInsight/All sessions.txt` lists every night and where it is. The photos of each one stay in their own folder.
+- **Mistake Checks**: It warns if the photos do not fit in the drive. Impossible or future dates are refused. If the photos are from another night or object, it tells you.
+- **Light/Flat Checks**: Files whose type does not match their folder are left alone, and suspiciously short lights are questioned.
+- **Safe to Repeat**: Files that are already there and identical are skipped; different files with the same name get a suffix.
 
 ## Folder Structure Output
 It automatically creates the optimal storage topology for PixInsight workflows:
 ```
 M81_M82 (Bode's & Cigar Galaxies)/
+├── PixInsight/
+├── Final/
 └── 2026/
-    └── 22 feb/
-        ├── Lights/
-        │   └── Rejected/
-        ├── Flats/
-        ├── Logs/
-        ├── PixInsight/
-        └── Final/
+    └── Feb/
+        └── Night_22/
+            ├── Flats/
+            ├── Lights/
+            └── Logs/
+Rejected/
+└── M81_M82 (Bode's & Cigar Galaxies)/
+    └── 2026/
+        └── Feb/
+            └── Night_22/
+                ├── Lights/
+                └── Flats/
 ```
+
+With an `AstroPhotography` folder, each program and camera has its own objects:
+```
+AstroSession.command
+AstroPhotography/
+├── Asiair/ASI2600MC Pro/Objects/
+└── NINA/ASI2600MC Pro/Objects/
+```
+
+`Night_22` is the night that ended on the morning of the 22nd. Darks, bias frames and non-FITS images are not imported.
 
 ## Download & Installation
 You do NOT need to install Go to use this tool!
+
+### Recommended: open with a double click, always up to date
+Put the launcher next to your `AstroPhotography` folder, such as the root of your external drive, or in the folder that holds your object folders. It downloads the right version for your computer, updates it when there is a new release, and works offline after the first time. It opens the window on macOS and Windows, and the terminal version on Linux.
+
+**macOS / Linux**: run this once in that folder, then double-click `AstroSession.command` (on Linux, run `./AstroSession.command`):
+```bash
+curl -fLO https://github.com/coderGo93/AstroSession-Creator/releases/latest/download/AstroSession.command
+chmod +x AstroSession.command
+```
+
+**Windows**: download `AstroSession.bat` from [Releases](https://github.com/coderGo93/AstroSession-Creator/releases), put it in that folder and double-click it.
+
+### Manual download
 1. Go to the [Releases](https://github.com/coderGo93/AstroSession-Creator/releases) page on this repository.
-2. Download the binary that matches your operating system:
-   - **macOS** (`AstroSession-Creator_mac_intel` for Intel and Rosetta on Silicon Macs)
+2. For the window, download `AstroSession_mac.zip` (macOS 12 or later, Intel and Silicon) or `AstroSession_windows_x64.exe`. For the terminal version:
+   - **macOS** (`AstroSession-Creator_mac_intel` for Intel and Rosetta on Silicon Macs; `AstroSession-Creator_mac_silicon` runs natively on Silicon)
    - **Windows** (`AstroSession-Creator_windows_x64.exe`)
    - **Linux** (`AstroSession-Creator_linux_x64`)
 3. Place the executable file in the root directory where you want your astrophotography objects to be generated.
@@ -38,14 +81,24 @@ You do NOT need to install Go to use this tool!
 
 > **Note for macOS Users:**
 > Since this open-source tool isn't signed with a paid Apple Developer certificate, macOS Gatekeeper might block it saying *"Apple could not verify [App] is free of malware"*.
-> **To allow it:** Open your terminal and run `xattr -d com.apple.quarantine AstroSession-Creator_mac_intel`, or go to **System Settings > Privacy & Security** and click **"Allow Anyway"**.
+> **To allow it:** Open your terminal and run `xattr -d com.apple.quarantine AstroSession-Creator_mac_intel` (for the window, `xattr -dr com.apple.quarantine AstroSession.app`), or go to **System Settings > Privacy & Security** and click **"Allow Anyway"**.
+
+> **Avoiding the warning:** macOS only shows it for downloaded files. If you have Go installed, a binary built on your own Mac opens without it: `go build -o AstroSession-Creator .`
 
 ## Development
 If you wish to modify the search algorithm or folder structures:
 ```bash
 git clone https://github.com/coderGo93/AstroSession-Creator.git
 cd AstroSession-Creator
-go run .
+go test ./...
+go run .               # terminal
+go run -tags window .  # window
+window/bundle.sh dist  # macOS app, needs the Xcode command line tools
 ```
 
-*Note: Binaries are automatically generated via GitHub Actions on every push to the `main` branch.*
+The program looks for the `AstroPhotography` folder from where it is: the current directory with `go run` or a relative path (`./AstroSession-Creator_mac_intel`), and its own folder with an absolute path or double click. If it finds neither that folder nor object folders, it asks for them or offers to start a new one.
+
+*Note: Binaries are automatically generated via GitHub Actions when a `v*` tag is pushed.*
+
+## License and credits
+This project is licensed under the [GNU GPL version 3](LICENSE). Its object catalog is derived from [OpenNGC](https://github.com/mattiaverga/OpenNGC) by Mattia Verga (CC BY-SA 4.0) and from [Stellarium](https://github.com/Stellarium/stellarium) (GPL 2 or later). See [catalog/README.md](catalog/README.md). The window is made with [Wails](https://wails.io) (MIT).

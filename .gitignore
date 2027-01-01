@@ -27,3 +27,9 @@ AstroSession-Creator_mac_intel
 AstroSession-Creator_mac_silicon
 AstroSession-Creator_windows_x64.exe
 AstroSession-Creator_linux_x64
+AstroSession_mac.zip
+/dist/
+
+# Local Go caches
+/.gocache/
+/.gotmp/

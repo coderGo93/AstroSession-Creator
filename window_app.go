@@ -1,0 +1,158 @@
+//go:build window
+
+package main
+
+import (
+	"embed"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+)
+
+// The window: it connects the page in window/page with the desk.
+
+//go:embed window/page
+var pageFiles embed.FS
+
+type reply struct {
+	text string
+	ok   bool
+}
+
+// Window is what the page can call, besides the desk.
+type Window struct {
+	desk    *desk
+	app     *application.App
+	view    *application.WebviewWindow
+	moving  atomic.Bool
+	replies chan reply
+}
+
+// The automatic check of the window replaces these.
+var (
+	adjustWindow = func(*application.WebviewWindowOptions) {}
+	windowOpened = func(*Window) {}
+	pickFolder   = func(w *Window, title, dir string) (string, error) {
+		return w.app.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).
+			SetTitle(title).SetDirectory(dir).AttachToWindow(w.view).PromptForSingleSelection()
+	}
+)
+
+func (w *Window) Open() Home { return w.desk.Open() }
+
+func (w *Window) UseLibrary(dir string, create bool) (Home, error) {
+	return w.desk.UseLibrary(dir, create)
+}
+func (w *Window) Read(paths []string) (Review, error)           { return w.desk.Read(paths) }
+func (w *Window) Look(night int) (Review, error)                { return w.desk.Look(night) }
+func (w *Window) AskAgain(night int) (Review, error)            { return w.desk.AskAgain(night) }
+func (w *Window) UseLogs(dir string, night int) (Review, error) { return w.desk.UseLogs(dir, night) }
+func (w *Window) Missing(chosen []int) (string, error)          { return w.desk.Missing(chosen) }
+func (w *Window) Collection() (Collection, error)               { return w.desk.Collection() }
+func (w *Window) Show(path string) error                        { return w.desk.Show(path) }
+func (w *Window) Quit()                                         { w.app.Quit() }
+
+// Choose opens the dialog of the system for the photos, logs or library; ""
+// means canceled.
+func (w *Window) Choose(what, title string) (string, error) {
+	return pickFolder(w, title, w.desk.Near(what))
+}
+
+func (w *Window) Transfer(chosen []int) (Result, error) {
+	if !w.moving.CompareAndSwap(false, true) {
+		return Result{}, errors.New("a transfer is already running")
+	}
+	defer w.moving.Store(false)
+	return w.desk.Transfer(chosen)
+}
+
+// Answer replies to the question on screen.
+func (w *Window) Answer(text string, ok bool) {
+	select {
+	case w.replies <- reply{text, ok}:
+	default: // it was already answered
+	}
+}
+
+func (w *Window) ask(p prompt) (string, bool) {
+	select {
+	case <-w.replies: // a late double click is not an answer to this one
+	default:
+	}
+	w.app.Event.Emit("question", p)
+	r := <-w.replies
+	return r.text, r.ok
+}
+
+// mayClose is false while files move; the page tells why.
+func (w *Window) mayClose() bool {
+	if w.moving.Load() {
+		w.app.Event.Emit("busy", true)
+		return false
+	}
+	return true
+}
+
+func openWindow() bool {
+	page, err := fs.Sub(pageFiles, "window/page")
+	if err != nil {
+		panic(err) // the files are part of the program
+	}
+	cwd, _ := os.Getwd()
+	start := resolveBaseDir(os.Args[0], cwd)
+	if len(os.Args) > 1 && isFolder(os.Args[1]) { // the launcher says where it is
+		start = filepath.Clean(os.Args[1])
+	}
+	w := &Window{replies: make(chan reply, 1)}
+	w.desk = newDesk(start, memoryPath(), time.Now, w.ask)
+	w.app = application.New(application.Options{
+		Name:        "AstroSession",
+		Description: "Files the photos of an astrophotography session",
+		Services:    []application.Service{application.NewService(w)},
+		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(page)},
+		ShouldQuit:  w.mayClose,
+		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		// Two windows could move the same files at once.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "io.github.codergo93.astrosession",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if w.view != nil {
+					w.view.Restore()
+					w.view.Focus()
+				}
+			},
+		},
+	})
+	w.desk.onStep = func(s Step) { w.app.Event.Emit("step", s) }
+	w.desk.talk.onProgress = func(_ float64, text string) { w.app.Event.Emit("reading", text) }
+
+	options := application.WebviewWindowOptions{
+		Title: "AstroSession", Width: 880, Height: 740, MinWidth: 640, MinHeight: 540,
+		EnableFileDrop: true, BackgroundColour: application.NewRGB(246, 248, 251),
+	}
+	if w.app.Env.IsDarkMode() { // what is seen until the page is ready
+		options.BackgroundColour = application.NewRGB(15, 19, 27)
+	}
+	adjustWindow(&options)
+	w.view = w.app.Window.NewWithOptions(options)
+	w.view.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if !w.mayClose() {
+			e.Cancel()
+		}
+	})
+	w.view.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		w.app.Event.Emit("dropped", e.Context().DroppedFiles())
+	})
+	windowOpened(w)
+	if err := w.app.Run(); err != nil {
+		showError("%v", err)
+		os.Exit(1)
+	}
+	return true
+}
