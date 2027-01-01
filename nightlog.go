@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -26,22 +28,24 @@ type nightEvent struct {
 	What string
 }
 
-// readLogs reads the logs of ASIAIR and PHD2 in a folder.
+// readLogs reads the logs of ASIAIR, N.I.N.A. and PHD2 in a folder.
 func readLogs(dir string, loc *time.Location) (steps []guideStep, events []nightEvent) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		name := e.Name()
-		guide, autorun := strings.HasPrefix(name, "PHD2_GuideLog"), strings.HasPrefix(name, "Autorun_Log")
-		if !guide && !autorun || strings.HasSuffix(name, "_CHN.txt") { // the same in Chinese
+		if e, ok := focusReport(filepath.Join(dir, name), loc); ok {
+			events = append(events, e)
 			continue
 		}
-		f, err := os.Open(filepath.Join(dir, name))
-		if err != nil {
+		f, kind := openLog(filepath.Join(dir, name))
+		if f == nil {
 			continue
 		}
 		lines := bufio.NewScanner(f)
-		if guide {
+		if kind == logPHD2 {
 			steps = append(steps, guideSteps(lines, loc)...)
+		} else if kind == logNINA {
+			events = append(events, ninaEvents(lines, loc)...)
 		} else {
 			events = append(events, autorunEvents(lines, loc)...)
 		}
@@ -113,6 +117,107 @@ func autorunEvents(lines *bufio.Scanner, loc *time.Location) (events []nightEven
 		}
 	}
 	return events
+}
+
+var (
+	ninaLog   = regexp.MustCompile(`^20\d{6}-\d{6}-\d+\.\d+.*\.log$`)                        // Logger.cs
+	focusName = regexp.MustCompile(`^(20\d{2}-\d{2}-\d{2})--(\d{2}-\d{2}-\d{2})--.+\.json$`) // AutoFocusVM.cs
+)
+
+// focusTime is when N.I.N.A. finished focusing, from the name of its report.
+func focusTime(name string, loc *time.Location) (time.Time, bool) {
+	m := focusName.FindStringSubmatch(name)
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation("2006-01-02 15-04-05", m[1]+" "+m[2], loc)
+	return t, err == nil
+}
+
+// focusReport reads one of the reports that N.I.N.A. writes each time that it
+// focuses. HFR is the size of the stars, in pixels: the smaller, the better.
+func focusReport(path string, loc *time.Location) (e nightEvent, ok bool) {
+	when, ok := focusTime(filepath.Base(path), loc)
+	if !ok {
+		return e, false
+	}
+	var report struct {
+		Filter               string
+		CalculatedFocusPoint struct{ Value float64 }
+	}
+	e = nightEvent{when, "Focus"}
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &report) == nil {
+		if hfr := report.CalculatedFocusPoint.Value; hfr > 0 {
+			e.What += fmt.Sprintf(", HFR %.2f", hfr)
+		}
+		if report.Filter != "" {
+			e.What += ", " + commonFilter(report.Filter)
+		}
+	}
+	return e, true
+}
+
+// ninaEvents finds the turns and the failed focus. The good ones have a report.
+func ninaEvents(lines *bufio.Scanner, loc *time.Location) (events []nightEvent) {
+	lines.Buffer(nil, 1<<20)
+	for lines.Scan() {
+		line := lines.Text()
+		what := ""
+		switch {
+		case strings.Contains(line, "Meridian Flip - Initializing Meridian Flip"):
+			what = "Meridian flip"
+		case strings.Contains(line, "AutoFocus did not complete successfully"):
+			what = "Focus failed"
+		default:
+			continue
+		}
+		if len(line) < 19 {
+			continue
+		}
+		if when, err := time.ParseInLocation("2006-01-02T15:04:05", line[:19], loc); err == nil {
+			events = append(events, nightEvent{when, what})
+		}
+	}
+	return events
+}
+
+// documents lists the Documents folders of Windows, where PHD2 writes.
+func documents() (dirs []string) {
+	for _, name := range []string{"USERPROFILE", "OneDrive"} {
+		if home := os.Getenv(name); home != "" {
+			dirs = append(dirs, filepath.Join(home, "Documents"))
+		}
+	}
+	return dirs
+}
+
+// logsOfOthers finds what N.I.N.A. and PHD2 wrote that night in their own folders.
+// They still use it, so the originals stay.
+func logsOfOthers(s session) (jobs []copyJob) {
+	if len(s.Captures) == 0 || s.Captures[0].Program == programASIAIR {
+		return nil // its logs come with its photos
+	}
+	add := func(path string, belongs func(name string, info os.FileInfo) bool) {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && belongs(filepath.Base(path), info) {
+			jobs = append(jobs, copyJob{Src: path, DestDir: filepath.Join(s.CapturePath, "Logs"), Size: info.Size(), Keep: true, Stay: true})
+		}
+	}
+	if data := ninaData(); data != "" && s.Captures[0].Program == programNINA {
+		reports, _ := filepath.Glob(filepath.Join(data, "AutoFocus", "*.json"))
+		for _, path := range reports {
+			add(path, func(name string, _ os.FileInfo) bool {
+				when, ok := focusTime(name, s.Night.Location())
+				return ok && nightOf(when).Equal(s.Night)
+			})
+		}
+	}
+	for _, dir := range documents() {
+		logs, _ := filepath.Glob(filepath.Join(dir, "PHD2", "PHD2_GuideLog_*.txt"))
+		for _, path := range logs {
+			add(path, func(name string, info os.FileInfo) bool { return logCoversNight(name, info.ModTime(), s.Night) })
+		}
+	}
+	return jobs
 }
 
 // guideError is the total error between two moments, as PHD2 shows it (RMS),

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -89,6 +90,20 @@ func timeFromName(name string, loc *time.Location) (time.Time, bool) {
 	}
 	t, err := time.ParseInLocation("20060102150405", strings.Join(m[1:], ""), loc)
 	return t, err == nil
+}
+
+// logOfNight is logCoversNight for a log that may not say its date in its name.
+// Then its lines say it, because the date of a file changes when it is edited.
+// others is true if it is also of another night, which still needs it.
+func logOfNight(path string, modTime, night time.Time) (covers, others bool) {
+	name := filepath.Base(path)
+	if _, ok := timeFromName(name, night.Location()); !ok {
+		if first, last := datesInside(path, night.Location()); !first.IsZero() {
+			from, to := night.Add(12*time.Hour), night.AddDate(0, 0, 1).Add(12*time.Hour)
+			return first.Before(to) && !last.Before(from), first.Before(from) || !last.Before(to)
+		}
+	}
+	return logCoversNight(name, modTime, night), false
 }
 
 // logCoversNight reports whether a log belongs to the night. A log may start

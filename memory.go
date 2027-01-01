@@ -144,7 +144,8 @@ func (f *finder) find(drives func() []string) []string {
 	return f.known
 }
 
-// findASIAIR looks in the connected drives for the folders that ASIAIR writes.
+// findASIAIR looks in the connected drives for the folders that ASIAIR and Seestar
+// write.
 // It gives up after a while, because a network drive may not answer.
 func findASIAIR(drives func() []string, wait time.Duration) []string {
 	result := make(chan []string, 1)
@@ -157,7 +158,7 @@ func findASIAIR(drives func() []string, wait time.Duration) []string {
 				candidates = append(candidates, filepath.Join(drive, name))
 			}
 			for _, dir := range candidates {
-				if writtenByASIAIR(dir) {
+				if writtenByASIAIR(dir) || isSeestarWorks(dir) {
 					found = append(found, dir)
 				}
 			}

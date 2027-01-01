@@ -56,8 +56,8 @@ func (w *Window) Read(paths []string) (Review, error)           { return w.desk.
 func (w *Window) Look(night int) (Review, error)                { return w.desk.Look(night) }
 func (w *Window) AskAgain(night int) (Review, error)            { return w.desk.AskAgain(night) }
 func (w *Window) UseLogs(dir string, night int) (Review, error) { return w.desk.UseLogs(dir, night) }
-func (w *Window) Missing(chosen []int, videos []ChosenVideos) (string, error) {
-	return w.desk.Missing(chosen, videos...)
+func (w *Window) Missing(chosen []int, extras []ChosenExtra) (string, error) {
+	return w.desk.Missing(chosen, extras...)
 }
 func (w *Window) Collection() (Collection, error)      { return w.desk.Collection() }
 func (w *Window) Photos(night string) ([]Photo, error) { return w.desk.Photos(night) }
@@ -85,6 +85,24 @@ func (w *Window) Choose(what, title string) (string, error) {
 	return pickFolder(w, title, w.desk.Near(what))
 }
 
+// VerifySpare compares the second copy. Nothing moves meanwhile.
+func (w *Window) VerifySpare() (SpareCheck, error) {
+	if !w.moving.CompareAndSwap(false, true) {
+		return SpareCheck{}, errors.New("wait for the transfer to finish")
+	}
+	defer w.moving.Store(false)
+	r, err := w.desk.VerifySpare(func(s SpareStep) { w.app.Event.Emit("spare", s) })
+	if !w.view.IsFocused() && !r.Stopped {
+		w.view.Flash(true)
+		if err == nil && len(r.Problems) == 0 {
+			notify("The second copy is good.")
+		} else {
+			notify("The check found something. Open the window to see it.")
+		}
+	}
+	return r, err
+}
+
 // CopySpare makes the second copy. Nothing else moves meanwhile.
 func (w *Window) CopySpare() (SpareResult, error) {
 	if !w.moving.CompareAndSwap(false, true) {
@@ -103,12 +121,12 @@ func (w *Window) CopySpare() (SpareResult, error) {
 	return r, err
 }
 
-func (w *Window) Transfer(chosen []int, videos []ChosenVideos) (Result, error) {
+func (w *Window) Transfer(chosen []int, extras []ChosenExtra) (Result, error) {
 	if !w.moving.CompareAndSwap(false, true) {
 		return Result{}, errors.New("a transfer is already running")
 	}
 	defer w.moving.Store(false)
-	r, err := w.desk.Transfer(chosen, videos...)
+	r, err := w.desk.Transfer(chosen, extras...)
 	if !w.view.IsFocused() {
 		text := "The transfer stopped. Open the window to see why."
 		if err == nil && r.OK {

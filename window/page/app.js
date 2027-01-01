@@ -31,12 +31,13 @@ const dipper = () => {
     ...stars.map(([cx, cy], i) => ['circle', {cx, cy, r: i % 3 ? 2.4 : 3.4, fill: 'currentColor'}]));
 };
 const plural = (n, what) => `${n} ${what}${n == 1 ? '' : 's'}`;
+const listed = all => all.filter(x => x).join(', ').replace(/, ([^,]*)$/, ' and $1');
 const payload = e => e.data;
 // tidy writes the names of folders as they are said.
 const tidy = s => s.replace(/Night_\d+ (\w+ \d+), (\d+ to \d+)/g, '$2 $1').replaceAll('_', ' ');
 
 // view is what is on screen: library, transfer, collection or checkup.
-let view = '', home = {}, review = null, off = new Set(), offVideos = new Set();
+let view = '', home = {}, review = null, off = new Set(), offExtras = new Set();
 // reading is what the program does for the transfer, also while the collection is
 // on screen. Only moving files blocks the rest.
 let reading = null, moving = false, kept = null;
@@ -106,7 +107,7 @@ async function load(text, job, behind) {
   try {
     const r = await task(text, job, behind);
     if (!r) return;
-    review = r; off.clear(); offVideos.clear();
+    review = r; off.clear(); offExtras = new Set((r.Extras || []).map((x, i) => x.Off ? i : -1));
   } catch (e) { trouble = e; }
   if (view == 'transfer') transferView();
 }
@@ -156,12 +157,12 @@ function transferView() {
   if (!review) footer(h('div', {className: 'line'}, h('p', {}, 'Nothing was moved.'), h('button', {className: 'act main', id: 'retry', onclick: start}, 'Try again')));
 }
 function reviewView() {
-  if (!review?.Objects?.length && !review?.Videos?.length) {
+  if (!review?.Objects?.length && !review?.Extras?.length) {
     footer();
     return show(h('h1', {className: 'sr'}, 'Transfer'), remarks(), review?.Others?.length ? h('div', {className: 'sub'}, 'Used before:', places()) : null,
-      h('button', {className: 'empty' + (review?.Remarks?.length || review?.Others?.length ? ' half' : ''), id: 'choose', onclick: choosePhotos}, dipper(), h('b', {}, 'Drag your photos folder here, or click'), h('span', {}, 'The one written by N.I.N.A. or ASIAIR. Nothing moves until you confirm.')));
+      h('button', {className: 'empty' + (review?.Remarks?.length || review?.Others?.length ? ' half' : ''), id: 'choose', onclick: choosePhotos}, dipper(), h('b', {}, 'Drag your photos folder here, or click'), h('span', {}, 'From any camera or program. Nothing moves until you confirm.')));
   }
-  const objects = review.Objects || [], videos = review.Videos || [];
+  const objects = review.Objects || [], extras = review.Extras || [];
   const rows = objects.map((o, i) => h('li', lights(i), h('div', {className: 'obj'},
     h('input', {type: 'checkbox', id: 'o' + i, checked: !o.Left && !off.has(i), disabled: o.Left, onchange: e => { e.target.checked ? off.delete(i) : off.add(i); ready(); }}),
     h('label', {className: 'what', htmlFor: 'o' + i}, h('span', {className: 'name'}, h('span', {className: 'num ' + color(i)}, String(i + 1)), tidy(o.Title)),
@@ -170,22 +171,23 @@ function reviewView() {
       (o.Warnings || []).map(w => h('div', {className: 'warn'}, w.replace('NO FLATS for:', 'No flats for'))),
       h('div', {className: 'bits'}, o.Left ? 'Left for later. It stays in the source' : o.Before ? `You already have ${o.Before}` : 'First time you capture it')),
     h('div', {className: 'time', id: 's' + i}, o.Left ? '' : [o.Hours, h('small', {}, plural(o.Lights, 'light'))]))));
-  // What the videos do not say is written here. The rest needs nothing.
+  // What the files do not say is written here. The rest needs nothing.
   const field = (i, what, value, label) => h('input', {className: 'field', id: `v${what}${i}`, value, placeholder: label, 'aria-label': label, oninput: ready});
-  const films = videos.map((v, i) => h('li', {}, h('div', {className: 'obj'},
-    h('input', {type: 'checkbox', id: 'v' + i, checked: !offVideos.has(i), onchange: e => { e.target.checked ? offVideos.delete(i) : offVideos.add(i); ready(); }}),
-    h('div', {className: 'what'}, h('label', {className: 'name', htmlFor: 'v' + i}, v.Sure ? tidy(v.Object) : 'What is in these videos?'),
+  const extra = (v, i) => h('li', {}, h('div', {className: 'obj'},
+    h('input', {type: 'checkbox', id: 'v' + i, checked: !offExtras.has(i), onchange: e => { e.target.checked ? offExtras.delete(i) : offExtras.add(i); ready(); }}),
+    h('div', {className: 'what'}, h('label', {className: 'name', htmlFor: 'v' + i}, v.Sure ? tidy(v.Object) : `What is in these ${v.What}s?`),
       !v.Sure && field(i, 'Object', '', 'Jupiter, Moon…'), !v.Camera && field(i, 'Camera', '', 'Camera, such as ASI585MC Pro'),
-      h('div', {className: 'bits'}, [v.When, v.Program, v.Camera, !v.Sure && v.Object && `folder ${v.Object}`].filter(x => x).join(', '))),
-    h('div', {className: 'time', id: 's' + (objects.length + i)}, plural(v.Count, 'video'), h('small', {}, v.Size)))));
+      h('div', {className: 'bits'}, [v.When, v.Program, v.Camera != v.Program && v.Camera, v.Detail, v.Hint && `folder ${v.Hint}`].filter(x => x).join(', '))),
+    h('div', {className: 'time', id: 's' + (objects.length + i)}, plural(v.Count, v.What), h('small', {}, v.Size))));
+  const kindsOf = [...new Set(extras.map(x => x.Kind))];
   const nights = review.Nights?.length > 1 && h('select', {'aria-label': 'Night', id: 'nights', onchange: e => load('Reading that night…', () => go('Look', +e.target.value))},
     review.Nights.map((n, i) => h('option', {value: i, selected: i == review.Current}, n)));
   const shared = Math.max(0, ...objects.map(o => o.Flats + o.Logs));
   const places2 = places();
-  show(h('div', {className: 'top'}, h('h1', {}, objects.length ? 'Night of ' + review.Night : 'Videos to transfer'), h('button', {className: 'zone', id: 'other', onclick: choosePhotos}, h('b', {}, 'Use another folder'), h('span', {}, 'Drag it here or click'))),
+  show(h('div', {className: 'top'}, h('h1', {}, objects.length ? 'Night of ' + review.Night : kindsOf.length == 1 ? `${kindsOf[0]} to transfer` : 'To transfer'), h('button', {className: 'zone', id: 'other', onclick: choosePhotos}, h('b', {}, 'Use another folder'), h('span', {}, 'Drag it here or click'))),
     (objects.length > 0 || places2) && h('div', {className: 'sub'}, objects.length > 0 && `${review.Size} to transfer`, nights, places2),
     remarks(), strip(), h('ul', {}, rows),
-    films.length > 0 && [objects.length > 0 && h('h2', {}, 'Videos'), h('ul', {}, films)],
+    kindsOf.map(kind => [(objects.length > 0 || kindsOf.length > 1) && h('h2', {}, kind), h('ul', {}, extras.map((x, i) => x.Kind == kind && extra(x, i)))]),
     shared > 0 && h('p', {className: 'note', ...lights(-1)}, h('span', {className: 'key flat'}), `${plural(shared, 'flat and log file')} ${shared == 1 ? 'is' : 'are'} copied with each object that uses ${shared == 1 ? 'it' : 'them'}.`),
     review.Answered && h('button', {className: 'link lead', id: 'again', onclick: () => load('Reading your photos…', () => go('AskAgain', review.Current))}, 'Change my answers'),
     h('details', {}, h('summary', {}, 'Details'), h('p', {}, 'From: ' + review.Sources.join(' + ')),
@@ -193,20 +195,22 @@ function reviewView() {
       objects.filter(o => !o.Left).map((o, i) => [h('p', {}, `${o.Title}, to: ${o.To}`), (o.Notes || []).map(n => h('p', {}, n))])));
   ready();
 }
-const chosenVideos = () => (review.Videos || []).map((v, i) => ({N: i, Object: $('vObject' + i)?.value.trim() ?? v.Object, Camera: $('vCamera' + i)?.value.trim() ?? v.Camera})).filter(v => !offVideos.has(v.N));
+const chosenExtras = () => (review.Extras || []).map((v, i) => ({N: i, Object: $('vObject' + i)?.value.trim() ?? v.Object, Camera: $('vCamera' + i)?.value.trim() ?? v.Camera})).filter(v => !offExtras.has(v.N));
 const chosen = () => (review.Objects || []).map((o, i) => i).filter(i => !off.has(i) && !review.Objects[i].Left);
 
 let asking = 0;
 async function ready() {
-  const ids = chosen(), films = chosenVideos(), turn = ++asking, blank = films.some(v => !v.Object || !v.Camera);
-  const count = films.reduce((n, v) => n + review.Videos[v.N].Count, 0), what = [ids.length && plural(ids.length, 'object'), count && plural(count, 'video')].filter(x => x).join(' and ');
+  const ids = chosen(), extras = chosenExtras(), turn = ++asking, blank = extras.some(v => !v.Object || !v.Camera);
+  const counts = {};
+  for (const v of extras) { const x = review.Extras[v.N]; counts[x.What] = (counts[x.What] || 0) + x.Count; }
+  const what = listed([ids.length && plural(ids.length, 'object'), ...Object.entries(counts).map(([name, n]) => plural(n, name))]);
   const button = h('button', {className: 'act main', id: 'run', disabled: true, onclick: run}, what ? `Transfer ${what}` : 'Choose what to transfer');
   const note = h('p', {}, 'Each original is removed only after its copy is checked.');
   footer(h('div', {className: 'line'}, note, button));
   if (!what) return;
-  if (blank) { note.textContent = 'Write what is in the videos, or uncheck them.'; return; }
+  if (blank) { note.textContent = 'Write what is missing, or uncheck it.'; return; }
   try {
-    const missing = await go('Missing', ids, films);
+    const missing = await go('Missing', ids, extras);
     if (turn != asking) return;
     if (missing) { note.className = 'warn'; note.textContent = `Not enough space: ${missing} are missing on the destination drive.`; } else button.disabled = false;
   } catch (e) { if (turn == asking) fail(e); }
@@ -217,15 +221,15 @@ async function ready() {
 let running = [];
 async function run() {
   if (moving || reading) return;
-  const ids = chosen(), films = chosenVideos(), titles = [...(review.Objects || []).map(o => o.Title), ...(review.Videos || []).map((v, i) => $('vObject' + i)?.value.trim() || v.Object)];
+  const ids = chosen(), extras = chosenExtras(), titles = [...(review.Objects || []).map(o => o.Title), ...(review.Extras || []).map((v, i) => $('vObject' + i)?.value.trim() || v.Object)];
   running = titles;
   setMoving(true);
   main.querySelectorAll('input,select,button').forEach(e => { e.disabled = true; });
-  [...ids, ...films.map(v => (review.Objects || []).length + v.N)].forEach(i => $('s' + i).replaceChildren('Waiting'));
+  [...ids, ...extras.map(v => (review.Objects || []).length + v.N)].forEach(i => $('s' + i).replaceChildren('Waiting'));
   footer(h('div', {className: 'prog', role: 'progressbar', 'aria-label': 'Transfer', 'aria-valuemin': 0, 'aria-valuemax': 100, id: 'bar'}, h('i')),
     h('div', {className: 'nums'}, h('span', {id: 'now'}, 'Starting'), h('span', {id: 'left', className: 'bits'}, 'Keep the drive connected')));
   say('Transfer started');
-  try { const r = await go('Transfer', ids, films); setMoving(false); r.OK ? done(r) : stopped(r.Problems || [], r.Left); } catch (e) { setMoving(false); stopped([String(e?.message ?? e)], null); }
+  try { const r = await go('Transfer', ids, extras); setMoving(false); r.OK ? done(r) : stopped(r.Problems || [], r.Left); } catch (e) { setMoving(false); stopped([String(e?.message ?? e)], null); }
 }
 Events.On('step', e => {
   const s = payload(e), bar = $('bar'), cell = $('s' + s.Object);
@@ -239,13 +243,13 @@ Events.On('reading', e => { if (reading) reading.count = payload(e); const line 
 Events.On('busy', () => { const text = 'The window can close when this finishes'; if ($('now')) $('now').textContent = text; say(text); });
 
 function done(r) {
-  const left = r.Left + r.Videos;
+  const rest = [r.Left && plural(r.Left, 'light'), ...(r.Rest || [])].filter(x => x), left = rest.length;
   say('Transfer finished');
   review = kept = null;
   show(h('h1', {}, 'Done. All is in place'), h('div', {className: 'sub'}, plural(r.Files, 'file')),
     h('ul', {}, r.Arrived.map(a => h('li', {}, h('div', {className: 'obj'}, check(), h('div', {}, h('div', {className: 'name'}, tidy(a.Title)), a.Total && h('div', {className: 'bits'}, 'You now have ' + a.Total)))))),
     r.Problems?.length && h('div', {className: 'list warn'}, r.Problems.map(p => h('div', {}, p))),
-    left > 0 && h('p', {className: 'note'}, `${[r.Left && plural(r.Left, 'light'), r.Videos && plural(r.Videos, 'video')].filter(x => x).join(' and ')} ${left == 1 ? 'is' : 'are'} still in the source.`));
+    left > 0 && h('p', {className: 'note'}, `Still in the source: ${listed(rest)}.`));
   footer(h('div', {className: 'line'}, h('p', {}, r.Drives?.length ? 'Ejecting closes this window.' : 'You can eject the drive from your computer.'), h('div', {className: 'acts'},
     h('button', {className: 'act', onclick: () => go('Show', r.Folder).catch(fail)}, 'Open folder'),
     r.Spare && h('button', {className: 'act', id: 'spare', onclick: spareView}, 'Make the second copy'),
@@ -361,12 +365,13 @@ async function nightPhotos(night, box) {
   const showNight = r => {
     if (r.Problem) return how.replaceChildren(h('p', {className: 'bits'}, r.Problem));
     if (!r.Done) return how.replaceChildren(h('p', {className: 'bits'}, `Seeing how the night went: ${r.Seen} of ${r.Total} photos…`));
-    if (!r.Photos?.length) return how.replaceChildren();
-    for (const p of r.Photos) if (p.Doubt) { doubt.set(p.ID, p.Doubt); const mine = all.find(a => a.ID == p.ID); if (mine) mine.Doubt = p.Doubt; }
+    if (!r.Photos?.length && !r.Notes?.length) return how.replaceChildren();
+    for (const p of r.Photos || []) if (p.Doubt) { doubt.set(p.ID, p.Doubt); const mine = all.find(a => a.ID == p.ID); if (mine) mine.Doubt = p.Doubt; }
     const lights = of('Lights'), look = p => { const at = lights.findIndex(a => a.ID == p.ID); if (at >= 0) viewer(lights, at, () => tabs.firstChild); };
     how.replaceChildren(...[
       h('p', {}, !r.Compared ? 'There are too few photos or stars to compare them.' : r.Doubtful ? `${r.Useful} of ${r.Hours} look good. ${plural(r.Doubtful, 'photo')} to check before stacking.` : `All ${r.Hours} look good.`, r.Guide && ` Guiding: ${r.Guide}.`),
-      r.Compared && nightGraph(r, look)].filter(x => x));
+      r.Compared && nightGraph(r, look),
+      r.Notes?.length > 0 && h('ul', {className: 'notes'}, r.Notes.map(n => h('li', {className: 'warn'}, n)))].filter(x => x));
     // The photos stay as they were: how many, and the one in use.
     const at = [...grid.children].indexOf(document.activeElement), on = tabs.contains(document.activeElement);
     regroup(); drawTabs(); pick(picked, grid.children.length > firstPhotos ? grid.children.length : 0);
@@ -445,18 +450,24 @@ const orders = {
   hours: ['Most hours', (a, b) => b.Seconds - a.Seconds],
   name: ['Name', (a, b) => tidy(a.Name).localeCompare(tidy(b.Name), undefined, {numeric: true})],
 };
+// clips are the pictures that came with the videos.
+function clips(v) {
+  const row = h('div', {className: 'clips'}, v.Pictures.slice(0, 6).map((p, i) => h('button', {title: p.Name, 'aria-label': p.Name, onclick: () => viewer(v.Pictures, i, at => row.children[Math.min(at, row.children.length - 1)])}, photo(p, 72, ''))));
+  return row;
+}
 function objectsView(back, again) {
   const scroll = again ? main.scrollTop : 0, focused = again && document.activeElement?.dataset?.name;
   view = 'collection'; opened = null; current('C'); footer();
   const c = kept;
   const films = c.Videos?.length > 0 && [h('h2', {}, 'Videos'), h('ul', {}, c.Videos.map(v => h('li', {}, h('div', {className: 'film'}, h('div', {}, h('div', {className: 'name'}, tidy(v.Name)), h('div', {className: 'bits'}, v.With),
+    v.Pictures?.length > 0 && clips(v),
     h('button', {className: 'link', 'aria-label': `Open the folder of ${v.Name}`, onclick: () => go('Show', v.Folder).catch(fail)}, 'Open folder')),
-    h('div', {className: 'time'}, plural(v.Count, 'video'), h('small', {}, `${plural(v.Days, 'night')}, ${v.Size}`))))))];
+    h('div', {className: 'time'}, plural(v.Count, 'video'), h('small', {}, plural(v.Days, 'night')), h('small', {}, v.Size))))))];
   if (!c.Objects?.length) return show(h('h1', {}, films ? 'Your collection' : 'Nothing here yet'), !films && h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'), films);
   // The same object with several equipments is once, with all its hours.
   const all = [...new Set(c.Objects.flatMap(o => o.Setups.map(s => s.With)))].sort();
   if (!all.includes(only)) only = '';
-  const seen = o => only ? {...o, ...(({Seconds, Hours, Nights}) => ({Seconds, Hours, Nights}))(o.Setups.find(s => s.With == only)), Setups: o.Setups.filter(s => s.With == only)} : o;
+  const seen = o => only ? {...o, ...(({Seconds, Hours, Nights, Size}) => ({Seconds, Hours, Nights, Size}))(o.Setups.find(s => s.With == only)), Setups: o.Setups.filter(s => s.With == only)} : o;
   const sorted = c.Objects.filter(o => !only || o.Setups.some(s => s.With == only)).map(o => [o, seen(o)]).sort((a, b) => orders[order][1](a[1], b[1]));
   const sum = sorted.reduce((n, [, s]) => n + s.Seconds, 0) / 60;
   show(h('div', {className: 'top'}, h('h1', {}, `${only ? `${Math.floor(sum / 60)}h ${String(Math.round(sum % 60)).padStart(2, '0')}m` : c.Hours} of light`),
@@ -464,7 +475,7 @@ function objectsView(back, again) {
         h('option', {value: ''}, 'All equipment'), all.map(name => h('option', {value: name, selected: name == only}, name))),
       c.Objects.length > 1 && h('select', {id: 'order', 'aria-label': 'Order', onchange: e => { order = e.target.value; objectsView(); $('order').focus(); }},
         Object.entries(orders).map(([key, [name]]) => h('option', {value: key, selected: key == order}, name))))),
-    h('div', {className: 'sub'}, plural(sorted.length, 'object') + (only ? '' : `, ${plural(c.Lights, 'light')}`)),
+    h('div', {className: 'sub'}, plural(sorted.length, 'object') + (only ? '' : `, ${plural(c.Lights, 'light')}, ${c.Size}`)),
     c.Problem && h('p', {className: 'warn'}, c.Problem),
     c.Unreadable > 0 && h('p', {className: 'warn'}, `${plural(c.Unreadable, 'photo')} could not be read and ${c.Unreadable == 1 ? 'is' : 'are'} not in the totals.`),
     h('ul', {className: 'kept'}, sorted.map(([o, s]) => h('li', {}, h('button', {className: 'card', 'data-name': o.Name, onclick: () => objectView(o)},
@@ -473,7 +484,7 @@ function objectsView(back, again) {
         all.length > 1 && h('span', {className: 'bits'}, 'With ' + s.Setups.map(x => x.With).join(' and ')),
         o.New > 0 && h('span', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture`),
         o.NoFlats?.length > 0 && h('span', {className: 'warn'}, `${plural(o.NoFlats.length, 'night')} without all the flats`)),
-      h('span', {className: 'time'}, s.Hours, h('small', {}, !only && o.Goal > 0 && `of ${o.Goal}h, `, plural(s.Nights, 'night')), h('small', {}, tidy(o.Last))))))), !only && films);
+      h('span', {className: 'time'}, s.Hours, h('small', {}, !only && o.Goal > 0 && `of ${o.Goal}h, `, plural(s.Nights, 'night')), h('small', {}, s.Size), h('small', {}, tidy(o.Last))))))), !only && films);
   if (back || focused) [...main.querySelectorAll('.card')].find(e => e.dataset.name == (back || focused))?.focus();
   if (again) main.scrollTop = scroll;
 }
@@ -547,7 +558,7 @@ function objectView(o) {
   };
   show(h('button', {className: 'link', id: 'back', onclick: () => objectsView(o.Name)}, 'All your objects'),
     h('div', {className: 'top'}, h('h1', {}, tidy(o.Name)), h('div', {className: 'acts'}, o.Folders.map((f, i) => h('button', {className: 'act', onclick: () => open(f)}, o.Folders.length > 1 ? `Open folder ${i + 1}` : 'Open folder')))),
-    h('div', {className: 'sub'}, `${o.Hours} in ${plural(o.Nights, 'night')}. Last: ${tidy(o.Last)}`),
+    h('div', {className: 'sub'}, `${o.Hours} in ${plural(o.Nights, 'night')}, ${o.Size}. Last: ${tidy(o.Last)}`),
     o.New > 0 && h('p', {className: 'new'}, `${plural(o.New, 'new night')} since your final picture. It may be time to process it again.`),
     (finals.length || quick) && [frame, progress, tiles],
     !finals.length && h('p', {className: 'bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
@@ -566,6 +577,7 @@ function objectView(o) {
           h('summary', {}, h('span', {}, tidy(n.When)), h('span', {className: 'bits'}, n.Filters?.map(f => f.Name).join(', ')), h('span', {}, n.Hours)),
           h('dl', {}, n.Place && [h('dt', {}, 'With'), h('dd', {}, n.Place)],
             n.From && [h('dt', {}, 'From'), h('dd', {}, `${n.From} to ${n.To}`)],
+            n.Size && [h('dt', {}, 'Size'), h('dd', {}, n.Size)],
             n.Angle && [h('dt', {}, 'Camera angle'), h('dd', {}, n.Angle)],
             (n.Filters || []).map(f => [h('dt', {}, f.Name), h('dd', {}, f.How)])),
           photos,
@@ -607,19 +619,21 @@ function drawCheckup() {
     const copy = k.Copy && h('button', {className: 'link', onclick: async () => { copy.textContent = await go('Copy', k.Copy) ? 'Copied' : 'It could not be copied'; }}, `Copy ${k.Copy}`);
     return row(kind, k.Key, k.Title, k.Want ? [k.Now, h('i', {'aria-label': 'to'}, ' → '), h('b', {}, k.Want)] : k.Now, h('p', {}, k.Why), k.Where && where(k.Where),
       k.In?.length > 0 && h('p', {className: 'bits'}, `Only in ${k.In.join(', ')}`),
-      h('div', {className: 'acts'}, k.Open && h('button', {className: 'link', onclick: spareView}, 'Make the copy'), copy, h('button', {className: 'link', onclick: () => change(() => go('Ignore', k.Key, !hidden), 'summary')}, hidden ? 'Show it again' : 'Do not show it again')));
+      h('div', {className: 'acts'}, k.Open && h('button', {className: 'link', onclick: spareView}, 'Open the copy'), copy, h('button', {className: 'link', onclick: () => change(() => go('Ignore', k.Key, !hidden), 'summary')}, hidden ? 'Show it again' : 'Do not show it again')));
   };
   const group = (title, rows) => rows.length > 0 && h('section', {}, title && h('h2', {}, title), h('div', {className: 'items'}, rows));
   const folded = (key, title, ...rows) => h('details', {className: 'fold', 'data-key': key, open: open.has(key)}, h('summary', {}, title), rows);
   const now = new Date(), today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
-  const fix = c.Fix || [], better = c.Better || [], mine = c.Installed || [], odd = mine.filter(p => p.Note).length, undated = c.Care.filter(k => !k.Last && !k.From).length;
-  show(h('h1', {}, fix.length ? `${plural(fix.length, 'thing')} to look at` : 'All is in order'),
+  const fix = c.Fix || [], nights = c.Nights || [], better = c.Better || [], mine = c.Installed || [], odd = mine.filter(p => p.Note).length, undated = c.Care.filter(k => !k.Last && !k.From).length;
+  show(h('h1', {}, fix.length + nights.length ? `${plural(fix.length + nights.length, 'thing')} to look at` : 'All is in order'),
     h('div', {className: 'sub'}, c.NINA ? `N.I.N.A.: ${plural((c.Profiles || []).length, 'profile')}, ${plural(mine.length, 'plugin')}` : 'N.I.N.A. is not on this computer. Open this where it is, and its settings are checked too.'),
     c.Problem && h('p', {className: 'warn'}, c.Problem),
-    group('', fix.map(one('fix'))), group('Could be better', better.map(one('tip'))),
+    group('', fix.map(one('fix'))), group('From the logs of your last nights', nights.map(one('fix'))), group('Could be better', better.map(one('tip'))),
+    c.Logs?.length > 0 && folded('logs', c.Logs.length > 1 ? `Your last ${c.Logs.length} nights, by their logs` : 'Your last night, by its logs', h('table', {className: 'logs'}, h('thead', {}, h('tr', {}, ['Night', 'Object', 'Guiding', 'Light'].map(t => h('th', {scope: 'col'}, t)))),
+      h('tbody', {}, c.Logs.map(n => h('tr', {}, h('td', {}, tidy(n.When)), h('td', {}, tidy(n.Objects)), h('td', {}, n.Guide || '–'), h('td', {}, n.Used || '–')))))),
     folded('care', 'Care of your equipment' + (undated ? `, ${undated} without a date` : ''), h('ul', {className: 'care'}, c.Care.map(k => h('li', {id: 'care-' + k.ID}, mark(k.Last ? 'ok' : 'tip'),
       h('div', {}, h('b', {}, k.Title), h('div', {className: 'bits'}, k.When)), h('span', {className: 'value'}, k.Ago || (k.From ? 'Not yet' : 'No date yet'), k.From && k.Last && h('div', {}, k.From)),
-      k.Open ? h('button', {className: 'link', onclick: spareView}, 'Make it') : k.ID == 'settings' ? h('span') : k.Ago == 'Today' && !k.From ? h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, ''), `#care-${k.ID} button`)}, 'Undo') : h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, today), `#care-${k.ID} button`)}, 'Done today'))))),
+      k.Open ? h('button', {className: 'link', onclick: spareView}, 'Open') : k.ID == 'settings' ? h('span') : k.Ago == 'Today' && !k.From ? h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, ''), `#care-${k.ID} button`)}, 'Undo') : h('button', {className: 'link', onclick: () => change(() => go('Done', k.ID, today), `#care-${k.ID} button`)}, 'Done today'))))),
     mine.length > 0 && folded('mine', `Your plugins (${mine.length})` + (odd ? `, ${odd} to look at` : ''), h('div', {className: 'items'}, [...mine].sort((a, b) => !a.Note - !b.Note).map(p =>
       row(p.Note ? 'tip' : 'ok', 'plugin ' + p.Name, p.Name, p.Note, h('p', {}, p.What || 'N.I.N.A. did not publish it, so nothing is known of it.'), p.Updated && h('p', {className: 'bits'}, `Last version: ${p.Updated}`))))),
     c.Plugins?.length > 0 && folded('others', `Plugins that could help (${c.Plugins.length})`, h('dl', {className: 'more'}, c.Plugins.map(p => [h('dt', {}, p.Title), h('dd', {className: 'bits'}, p.Why)])), where('Plugins › Available')),
@@ -646,27 +660,38 @@ async function spareView() {
   show(title, h('div', {className: 'sub'}, s.Files ? `${plural(s.Files, 'file')} to copy, ${s.Size}` : 'It has everything'),
     h('dl', {className: 'pair'}, h('dt', {}, 'From'), h('dd', {}, s.From), h('dt', {}, 'To'), h('dd', {}, s.Folder)),
     h('p', {className: 'bits'}, 'Photos, videos, bias, darks, finished pictures and notes. Nothing is deleted or replaced on either drive.'),
-    h('button', {className: 'link lead', onclick: choose}, 'Choose another folder'));
+    h('button', {className: 'link lead', onclick: choose}, 'Choose another folder'),
+    s.Ago && h('section', {}, h('h2', {}, 'Is the copy still good?'), h('p', {}, 'This reads both drives whole and compares them. You can stop it and go on another day.'), h('button', {className: 'act', id: 'verify', onclick: verifySpare}, 'Check the copy')));
   const button = h('button', {className: 'act main', id: 'copy', disabled: !!s.Missing, onclick: () => s.Files ? copySpare() : checkupView()}, s.Files ? `Copy ${s.Size}` : 'Done');
   footer(h('div', {className: 'line'}, h('p', {className: s.Missing ? 'warn' : ''}, s.Missing ? `Not enough space: ${s.Missing} are missing on that drive.` : s.Files ? 'Each copy is read back and compared.' : ''), button));
 }
-async function copySpare() {
-  if (moving) return;
+// longJob shows the progress of something with both drives, and returns how it ended.
+async function longJob(name, label) {
   setMoving(true);
   main.querySelectorAll('button').forEach(e => { e.disabled = true; });
   const stop = h('button', {className: 'act', id: 'stop', onclick: () => { stop.disabled = true; stop.textContent = 'Stopping after this file'; go('StopSpare'); }}, 'Stop');
-  footer(h('div', {className: 'prog', role: 'progressbar', 'aria-label': 'Copy', 'aria-valuemin': 0, 'aria-valuemax': 100, id: 'bar'}, h('i')),
+  footer(h('div', {className: 'prog', role: 'progressbar', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': 100, id: 'bar'}, h('i')),
     h('div', {className: 'nums'}, h('span', {id: 'now'}, 'Starting'), h('span', {id: 'left', className: 'bits'}, 'Keep both drives connected'), stop));
-  say('Copy started');
-  let r, trouble;
-  try { r = await go('CopySpare'); } catch (e) { trouble = e; }
+  say(label + ' started');
+  let r = null, problems;
+  try { r = await go(name); problems = r.Problems || []; } catch (e) { problems = [String(e?.message ?? e)]; }
   setMoving(false); footer();
-  const problems = trouble ? [String(trouble?.message ?? trouble)] : r.Problems || [], ok = !problems.length && !r?.Stopped;
-  const title = ok ? 'The second copy is ready' : r?.Stopped ? 'Stopped. What was copied stays' : 'The second copy is not complete';
+  return [r, problems];
+}
+function ended(title, text, problems, hint, ok) {
   say(title);
-  show(h('h1', {}, title), r && h('div', {className: 'sub'}, `${plural(r.Files, 'file')} copied`), problems.length > 0 && h('div', {className: 'list warn', id: 'problems'}, problems.map(p => h('div', {}, p))));
-  footer(h('div', {className: 'line'}, h('p', {}, ok ? '' : 'Copying again goes on with what is missing.'), h('button', {className: 'act main', id: 'end', onclick: ok ? checkupView : spareView}, ok ? 'Done' : 'Try again')));
+  show(h('h1', {}, title), text && h('div', {className: 'sub'}, text), problems.length > 0 && h('div', {className: 'list warn', id: 'problems'}, problems.map(p => h('div', {}, p))));
+  footer(h('div', {className: 'line'}, h('p', {}, ok ? '' : hint), h('button', {className: 'act main', id: 'end', onclick: ok ? checkupView : spareView}, ok ? 'Done' : 'Back')));
   main.focus();
+}
+async function copySpare() {
+  const [r, problems] = await longJob('CopySpare', 'Copy'), ok = !problems.length && !r.Stopped;
+  ended(ok ? 'The second copy is ready' : r?.Stopped ? 'Stopped. What was copied stays' : 'The second copy is not complete', r && `${plural(r.Files, 'file')} copied`, problems, 'Copying again goes on with what is missing.', ok);
+}
+async function verifySpare() {
+  const [r, problems] = await longJob('VerifySpare', 'Check'), ok = !problems.length && !r.Stopped;
+  const text = r && listed([`${plural(r.Files + r.Before, 'file')} ${r.Files + r.Before == 1 ? 'is' : 'are'} the same on both drives`, r.Missing > 0 && `${plural(r.Missing, 'file')} without a copy yet`]);
+  ended(ok ? 'The second copy is good' : problems.length ? 'Something is not right' : 'Stopped', text, problems, problems.length ? 'Nothing was changed on either drive.' : 'The next check goes on from here.', ok);
 }
 Events.On('spare', e => {
   const s = payload(e), bar = $('bar');

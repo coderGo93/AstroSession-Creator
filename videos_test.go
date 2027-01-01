@@ -121,22 +121,22 @@ func TestWindowTransfersVideos(t *testing.T) {
 	w, _ := d.window("")
 	before := tree(t, d.root)
 	r := must[Review](t)(w.Read([]string{d.src}))
-	if len(r.Objects) != 1 || len(r.Videos) != 2 || r.Videos[0].Sure || r.Videos[1].Count != 2 || r.Videos[1].When != "10 February 2026" {
-		t.Fatalf("review %+v", r.Videos)
+	if len(r.Objects) != 1 || len(r.Extras) != 2 || r.Extras[0].Sure || r.Extras[1].Count != 2 || r.Extras[1].When != "10 February 2026" {
+		t.Fatalf("review %+v", r.Extras)
 	}
 	if !reflect.DeepEqual(before, tree(t, d.root)) {
 		t.Error("the review changed the drive")
 	}
-	for name, bad := range map[string][]ChosenVideos{"no camera": {{0, "Mars", ""}}, "no object": {{0, " ", "ASI585MC"}}, "twice": {{1, "", ""}, {1, "", ""}}, "not there": {{2, "", ""}}} {
+	for name, bad := range map[string][]ChosenExtra{"no camera": {{0, "Mars", ""}}, "no object": {{0, " ", "ASI585MC"}}, "twice": {{1, "", ""}, {1, "", ""}}, "not there": {{2, "", ""}}} {
 		if _, err := w.Transfer(nil, bad...); err == nil {
 			t.Errorf("accepted: %s", name)
 		}
 	}
 	// Only some videos, and no object: the rest stays and is offered again.
-	out := must[Result](t)(w.Transfer(nil, ChosenVideos{N: 1}))
+	out := must[Result](t)(w.Transfer(nil, ChosenExtra{N: 1}))
 	const day = "AstroPhotography/Asiair/ASI2600MC Pro/Videos/Jupiter/2026/February/10/"
 	d.wants(day+a+".avi", day+a+".avi.txt", day+b+".avi", day+b+".avi.txt")
-	if !out.OK || out.Files != 4 || out.Left != 1 || out.Videos != 1 || !reflect.DeepEqual(out.Arrived, []Arrived{{"Jupiter", "2 videos"}}) {
+	if !out.OK || out.Files != 4 || out.Left != 1 || !reflect.DeepEqual(out.Rest, []string{"1 video"}) || !reflect.DeepEqual(out.Arrived, []Arrived{{"Jupiter", "2 videos"}}) {
 		t.Errorf("result %+v", out)
 	}
 	wantFiles(t, d.src, "LIGHT/m101.fits", "x/1.ser")
@@ -145,9 +145,9 @@ func TestWindowTransfersVideos(t *testing.T) {
 	var rows []int
 	w.onStep = func(s Step) { rows = append(rows, s.Object) }
 	must[Review](t)(w.Look(0))
-	out = must[Result](t)(w.Transfer([]int{0}, ChosenVideos{0, "marte", "ZWO ASI585MC Pro"}))
+	out = must[Result](t)(w.Transfer([]int{0}, ChosenExtra{0, "marte", "ZWO ASI585MC Pro"}))
 	d.wants(m101Night+"Lights/m101.fits", "AstroPhotography/SharpCap/ASI585MC Pro/Videos/Mars/2026/March/09/1.ser")
-	if !out.OK || out.Left+out.Videos != 0 || rows[0] != 0 || rows[len(rows)-1] != 1 {
+	if !out.OK || out.Left+len(out.Rest) != 0 || rows[0] != 0 || rows[len(rows)-1] != 1 {
 		t.Errorf("result %+v, rows %v", out, rows)
 	}
 	wantFiles(t, d.src)
@@ -156,8 +156,8 @@ func TestWindowTransfersVideos(t *testing.T) {
 		t.Errorf("collection %+v", c.Videos)
 	}
 	// What is filed is not offered again.
-	if _, err := w.Read([]string{filepath.Join(d.root, filepath.FromSlash("AstroPhotography/Asiair/ASI2600MC Pro/Videos"))}); err != nil || len(w.videos) != 0 {
-		t.Errorf("offered again: %v, %v", w.videos, err)
+	if _, err := w.Read([]string{filepath.Join(d.root, filepath.FromSlash("AstroPhotography/Asiair/ASI2600MC Pro/Videos"))}); err != nil || len(w.parcels) != 0 {
+		t.Errorf("offered again: %v, %v", w.parcels, err)
 	}
 }
 
@@ -173,7 +173,7 @@ func TestVideosNeverReplaced(t *testing.T) {
 	writeFile(t, old, "old")
 	w, _ := d.window("")
 	must[Review](t)(w.Read([]string{d.src}))
-	if out := must[Result](t)(w.Transfer(nil, ChosenVideos{N: 0})); !out.OK {
+	if out := must[Result](t)(w.Transfer(nil, ChosenExtra{N: 0})); !out.OK {
 		t.Fatalf("result %+v", out)
 	}
 	if readFile(t, old) != "old" || readFile(t, strings.TrimSuffix(old, ".avi")+"_1.avi") != "new" {

@@ -55,7 +55,7 @@ func newNINA(t *testing.T) ninaHere {
 	for i, filter := range []string{"Triband", "HaOIII"} {
 		writeFITS(t, filepath.Join(beside, "Objects", "M101", "2026", "Mar", "Night_02", "Lights", fmt.Sprint(i, ".fits")), filter, append(how, "IMAGETYP= 'LIGHT'", "EXPTIME = 300.", "FILTER  = '"+filter+"'")...)
 	}
-	writeFile(t, filepath.Join(n.d.root, libraryName, checksFile), `{"Done": {"copy": "2026-03-12"}}`)
+	writeFile(t, filepath.Join(n.d.root, libraryName, checksFile), `{"Done": {"copy": "2026-03-12", "verify": "2026-03-01"}}`)
 	for _, plugin := range []string{"Hocus Focus/NINA.Joko.Plugins.HocusFocus.dll", "Three Point Polar Alignment/NINA.Plugins.PolarAlignment.dll"} {
 		writeFile(t, filepath.Join(n.data, "Plugins", "3.0.0", filepath.FromSlash(plugin)), "x")
 	}

@@ -56,7 +56,8 @@ type NightReport struct {
 	Useful      string // without the doubtful ones
 	Doubtful    int
 	Guide       string
-	Compared    bool // there were enough photos
+	Compared    bool     // there were enough photos
+	Notes       []string // what its logs say that went wrong
 }
 
 // nightJob is a night that can be looked at.
@@ -183,6 +184,9 @@ func finishNight(report NightReport, job nightJob, found []quality, good []bool,
 	}
 	report.Hours, report.Useful = formatHours(total), formatHours(useful)
 	steps, events := readLogs(filepath.Join(job.dir, "Logs"), loc)
+	if len(job.lights) > 0 {
+		report.Notes = logNotes(filepath.Join(job.dir, "Logs"), job.lights[0].Night)
+	}
 	span := to.Sub(from).Seconds()
 	at := func(t time.Time) float64 { return t.Sub(from).Seconds() / max(span, 1) }
 	guided, seconds := 0.0, 0.0

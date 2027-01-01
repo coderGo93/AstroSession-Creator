@@ -70,17 +70,23 @@ func reducerIn(name string) float64 {
 }
 
 // cameraOf is the camera of a profile, as the library names it, or "" if it
-// cannot be told. The name of the profile helps with other drivers.
-func cameraOf(p ninaProfile) string {
+// cannot be told. Those that are not ZWO are known by their photos.
+func cameraOf(p ninaProfile, known []string) string {
 	if strings.Contains(strings.ToUpper(p.Camera), "ASI") && modelNumber.MatchString(p.Camera) {
 		name, _, _ := strings.Cut(p.Camera, " #") // an alias goes after it
 		return cameraFolder(name)
 	}
-	return ""
+	best := ""
+	for _, name := range known {
+		if model := cameraModel(name); len(model) > 3 && len(name) > len(best) && strings.Contains(folderKey(p.Camera), model) {
+			best = name
+		}
+	}
+	return best
 }
 
 // lowNoise is the gain from which these sensors read with less noise (HCG).
-// From the manuals of ZWO.
+// From the manuals of ZWO. The photos do not say it, so others are not checked.
 var lowNoise = map[string]float64{"asi2600": 100, "asi585": 200}
 
 func reviewProfile(p ninaProfile, all []ninaProfile, k known) (out []finding) {
@@ -137,7 +143,7 @@ func reviewProfile(p ninaProfile, all []ninaProfile, k known) (out []finding) {
 	}
 
 	// The camera
-	cam := cameraOf(p)
+	cam := cameraOf(p, k.cameras)
 	gain, hasGain := number(p.Gain)
 	offset, hasOffset := number(p.Offset)
 	hasGain, hasOffset = hasGain && gain >= 0, hasOffset && offset >= 0 // -1 is none

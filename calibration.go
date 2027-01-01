@@ -11,7 +11,8 @@ import (
 
 // When to take bias and darks again. A camera that is cooled gives the same
 // ones for months, so they are kept next to Objects, in folders that begin
-// with Bias or Dark, and used with every object. This only reads them.
+// with Bias or Dark, and used with every object. Here they are only
+// read; parcels.go files the new ones.
 
 // oldCalibration is when it reminds to take them again. There is no official
 // time: some people do it every three months, and others when something changes.
@@ -45,6 +46,21 @@ func (c calibrationSet) String() string {
 	return strings.Join(parts, ", ")
 }
 
+// calibrationPlaces adds the cameras that have bias or darks, but no objects yet.
+func (l library) calibrationPlaces(places []place) []place {
+	if l.Plain {
+		return places
+	}
+	all := append([]place{}, places...)
+	for _, dir := range foldersLike(l.Root, filepath.Join("*", "*")) {
+		p := place{filepath.Base(filepath.Dir(dir)), filepath.Base(dir), filepath.Join(dir, objectsFolder)}
+		if p.Program != programSeestar && !isFolder(p.Dir) {
+			all = append(all, p)
+		}
+	}
+	return all
+}
+
 // readCalibration returns when each set was last taken.
 func readCalibration(places []place, loc *time.Location) map[calibrationSet]time.Time {
 	sets := make(map[calibrationSet]time.Time)
@@ -55,8 +71,7 @@ func readCalibration(places []place, loc *time.Location) map[calibrationSet]time
 		beside := filepath.Dir(p.Dir)
 		names, _ := visibleFolders(beside)
 		for _, name := range names {
-			lower := strings.ToLower(name)
-			if !strings.HasPrefix(lower, "bias") && !strings.HasPrefix(lower, "dark") {
+			if calibrationFolder(name) == "" {
 				continue
 			}
 			// What cannot be read only means no reminder.

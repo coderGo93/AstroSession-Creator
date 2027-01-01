@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,26 +26,32 @@ const settingsFolder = "NINA settings"
 // N.I.N.A. writes it each time that it opens a profile.
 var lastUsed = regexp.MustCompile(`<LastUsed>[^<]*</LastUsed>`)
 
-// keepProfiles copies the profiles to a new folder with the date, if they are
-// not the same as in the last one.
+// keepProfiles copies the profiles, and the sequences that they use, to a new
+// folder with the date, if they are not the same as in the last one.
 func keepProfiles(data, root string, now time.Time) error {
 	files, _ := filepath.Glob(filepath.Join(data, "Profiles", "*.profile"))
-	profiles := make(map[string][]byte)
+	all := make(map[string][]byte)
+	var sequences []string
 	for _, file := range files {
 		content, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
-		if err := xml.Unmarshal(content, new(ninaProfile)); err != nil {
+		var p ninaProfile
+		if err := xml.Unmarshal(content, &p); err != nil {
 			return fmt.Errorf("%s is not complete: %w", filepath.Base(file), err)
 		}
-		profiles[filepath.Base(file)] = content
+		all[filepath.Base(file)] = content
+		sequences = append(sequences, p.Sequences, p.Templates, p.Targets)
 	}
-	if len(profiles) == 0 {
+	if len(all) == 0 {
 		return nil
 	}
+	if err := readSequences(sequences, all); err != nil {
+		return err
+	}
 	kept := filepath.Join(root, settingsFolder)
-	if last, _ := lastProfiles(root, now.Location()); last != "" && sameProfiles(filepath.Join(kept, last), profiles) {
+	if last, _ := lastProfiles(root, now.Location()); last != "" && sameProfiles(filepath.Join(kept, last), all) {
 		return nil
 	}
 	dir := filepath.Join(kept, now.Format(profilesDate))
@@ -51,15 +59,134 @@ func keepProfiles(data, root string, now time.Time) error {
 		return nil // twice in a minute
 	}
 	partial := dir + ".partial"
-	if err := os.MkdirAll(partial, 0755); err != nil {
-		return err
-	}
-	for name, content := range profiles {
-		if err := os.WriteFile(filepath.Join(partial, name), content, 0644); err != nil {
+	for name, content := range all {
+		to := filepath.Join(partial, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(to), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(to, content, 0644); err != nil {
 			return err
 		}
 	}
 	return os.Rename(partial, dir)
+}
+
+const (
+	sequencesFolder = "Sequences"
+	maxSequences    = 2000
+	maxSequenceSize = 20 << 20
+)
+
+// readSequences adds the sequences, templates and targets, which are JSON, or XML
+// if they are old. Their folders may be anywhere, even one with much more.
+func readSequences(dirs []string, all map[string][]byte) error {
+	var roots []string
+	for _, dir := range dirs {
+		dir = filepath.Clean(strings.TrimSpace(dir))
+		if !filepath.IsAbs(dir) || !isFolder(dir) || dir == filepath.Dir(dir) {
+			continue
+		}
+		if slices.ContainsFunc(roots, func(r string) bool { return contains(r, dir) }) {
+			continue
+		}
+		roots = append(slices.DeleteFunc(roots, func(r string) bool { return contains(dir, r) }), dir)
+	}
+	sort.Strings(roots)
+	used := make(map[string]bool)
+	for _, dir := range roots {
+		name := filepath.Base(dir)
+		for n := 2; used[name]; n++ {
+			name = fmt.Sprintf("%s_%d", filepath.Base(dir), n)
+		}
+		used[name] = true
+		seen, count := 0, 0
+		var problem error
+		err := filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+			if seen++; seen > 20*maxSequences || count > maxSequences {
+				problem = fmt.Errorf("%s has too many files to be only for sequences", dir)
+				return filepath.SkipAll
+			}
+			ext := strings.ToLower(filepath.Ext(path))
+			if err != nil || !e.Type().IsRegular() || ext != ".json" && ext != ".xml" {
+				return err
+			}
+			info, err := e.Info()
+			if err != nil || info.Size() > maxSequenceSize {
+				return err
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(dir, path)
+			all[strings.Join([]string{sequencesFolder, name, filepath.ToSlash(rel)}, "/")] = content
+			count++
+			return err
+		})
+		if err == nil {
+			err = problem
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const (
+	schedulerFolder = "Target Scheduler"
+	schedulerEvery  = 7 * 24 * time.Hour // it changes each night, and may be large
+)
+
+// keepScheduler copies the database of the Target Scheduler plugin, which has the
+// projects and what was taken. While N.I.N.A. may be writing it, it uses the copy
+// that the plugin makes when it starts.
+func keepScheduler(data, root string, now time.Time) error {
+	from := filepath.Join(data, "SchedulerPlugin")
+	to := filepath.Join(root, settingsFolder, schedulerFolder)
+	content := wholeDatabase(filepath.Join(from, "schedulerdb.sqlite"))
+	if content == nil {
+		backups, _ := filepath.Glob(filepath.Join(from, "schedulerdb-*-backup.sqlite"))
+		sort.Strings(backups) // by date
+		for i := len(backups) - 1; i >= 0 && content == nil; i-- {
+			content = wholeDatabase(backups[i])
+		}
+	}
+	if content == nil {
+		return nil
+	}
+	kept, _ := filepath.Glob(filepath.Join(globEscape(to), "*.sqlite"))
+	sort.Strings(kept)
+	if len(kept) > 0 {
+		last := kept[len(kept)-1]
+		made, err := time.ParseInLocation(profilesDate, strings.TrimSuffix(filepath.Base(last), ".sqlite"), now.Location())
+		if err == nil && now.Sub(made) < schedulerEvery {
+			return nil
+		}
+		if old, err := os.ReadFile(last); err == nil && bytes.Equal(old, content) {
+			return nil
+		}
+	}
+	return writeWhole(filepath.Join(to, now.Format(profilesDate)+".sqlite"), content)
+}
+
+// wholeDatabase returns a SQLite file, or nil if it is being written.
+func wholeDatabase(path string) []byte {
+	before, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	for _, beside := range []string{"-journal", "-wal"} {
+		if info, err := os.Stat(path + beside); err == nil && info.Size() > 0 {
+			return nil
+		}
+	}
+	content, err := os.ReadFile(path)
+	after, err2 := os.Stat(path)
+	if err != nil || err2 != nil || !bytes.HasPrefix(content, []byte("SQLite format 3\x00")) || after.Size() != int64(len(content)) || !after.ModTime().Equal(before.ModTime()) {
+		return nil
+	}
+	return content
 }
 
 const profilesDate = "2006-01-02 15.04"
@@ -75,22 +202,19 @@ func lastProfiles(root string, loc *time.Location) (folder string, made time.Tim
 	return folder, made
 }
 
-func sameProfiles(dir string, profiles map[string][]byte) bool {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.profile"))
-	if len(files) != len(profiles) {
-		return false
-	}
-	for _, file := range files {
-		content, err := os.ReadFile(file)
-		now, there := profiles[filepath.Base(file)]
-		if err != nil || !there || lastUsed.ReplaceAllString(string(content), "") != lastUsed.ReplaceAllString(string(now), "") {
-			return false
-		}
-	}
-	return true
+func sameProfiles(dir string, all map[string][]byte) bool {
+	count, same := 0, true
+	err := walkFiles(dir, func(path string, _ os.FileInfo) {
+		count++
+		rel, _ := filepath.Rel(dir, path)
+		content, err := os.ReadFile(path)
+		now, there := all[filepath.ToSlash(rel)]
+		same = same && err == nil && there && lastUsed.ReplaceAllString(string(content), "") == lastUsed.ReplaceAllString(string(now), "")
+	})
+	return err == nil && same && count == len(all)
 }
 
-// KeepSettings copies the profiles if this computer has N.I.N.A.
+// KeepSettings copies the settings if this computer has N.I.N.A.
 func (d *desk) KeepSettings() error {
 	d.files.RLock()
 	defer d.files.RUnlock()
@@ -101,7 +225,11 @@ func (d *desk) KeepSettings() error {
 	d.nightsMu.Lock()
 	defer d.nightsMu.Unlock()
 	d.settingsProblem = ""
-	if err := keepProfiles(data, lib.Root, d.now()); err != nil {
+	err := keepProfiles(data, lib.Root, d.now())
+	if err2 := keepScheduler(data, lib.Root, d.now()); err == nil {
+		err = err2
+	}
+	if err != nil {
 		d.settingsProblem = fmt.Sprintf("The settings of N.I.N.A. were not copied: %v", err)
 	}
 	return nil
@@ -116,7 +244,7 @@ const (
 
 var spareDrives = connectedDrives
 
-// spareFile is a file that the second copy does not have.
+// spareFile is a file of the library and the folder of its copy.
 type spareFile struct {
 	src, dir string
 	info     os.FileInfo
@@ -144,7 +272,13 @@ func worthCopying(lib library) ([]string, error) {
 			return nil, err
 		}
 		for _, c := range cameras {
-			if isFolder(filepath.Join(dir, c, objectsFolder)) || isFolder(filepath.Join(dir, c, videosFolder)) {
+			inside, err := visibleFolders(filepath.Join(dir, c))
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(inside, func(name string) bool {
+				return name == objectsFolder || name == videosFolder || calibrationFolder(name) != ""
+			}) {
 				all = append(all, filepath.Join(dir, c))
 			}
 		}
@@ -155,6 +289,18 @@ func worthCopying(lib library) ([]string, error) {
 // notCopied compares by name, size and date, as reading everything again would
 // take hours. What looks different is compared by content when it is copied.
 func notCopied(ctx context.Context, lib library, to string) (missing []spareFile, size int64, err error) {
+	err = eachWorthCopying(ctx, lib, to, func(f spareFile) {
+		if !hasCopy(f.dir, f.info) {
+			missing = append(missing, f)
+			size += f.info.Size()
+		}
+	})
+	return missing, size, err
+}
+
+// eachWorthCopying goes through the files of the library and where their copy is
+// or would be.
+func eachWorthCopying(ctx context.Context, lib library, to string, each func(spareFile)) error {
 	visit := func(path string, info os.FileInfo) {
 		if ctx.Err() != nil || strings.HasSuffix(path, ".partial") || strings.HasSuffix(path, ".new") {
 			return
@@ -163,19 +309,15 @@ func notCopied(ctx context.Context, lib library, to string) (missing []spareFile
 		if err != nil {
 			return
 		}
-		dir := filepath.Dir(filepath.Join(to, rel))
-		if !hasCopy(dir, info) {
-			missing = append(missing, spareFile{path, dir, info})
-			size += info.Size()
-		}
+		each(spareFile{path, filepath.Dir(filepath.Join(to, rel)), info})
 	}
 	folders, err := worthCopying(lib)
 	if err != nil {
-		return nil, 0, err
+		return err
 	}
 	for _, dir := range folders {
 		if err := walkFiles(dir, visit); err != nil {
-			return nil, 0, err
+			return err
 		}
 	}
 	if !lib.Plain {
@@ -186,7 +328,7 @@ func notCopied(ctx context.Context, lib library, to string) (missing []spareFile
 			}
 		}
 	}
-	return missing, size, ctx.Err()
+	return ctx.Err()
 }
 
 // globEscape is for folders with brackets in their name. Windows has no escape,
@@ -195,8 +337,10 @@ func globEscape(path string) string {
 	return strings.NewReplacer("[", "?", "*", "?").Replace(path)
 }
 
-// hasCopy looks for the file, or for one of its later versions.
-func hasCopy(dir string, info os.FileInfo) bool {
+func hasCopy(dir string, info os.FileInfo) bool { return copyOf(dir, info) != "" }
+
+// copyOf looks for the file, or for one of its later versions.
+func copyOf(dir string, info os.FileInfo) string {
 	name := info.Name()
 	ext := filepath.Ext(name)
 	for n := 0; ; n++ {
@@ -206,11 +350,11 @@ func hasCopy(dir string, info os.FileInfo) bool {
 		}
 		there, err := os.Lstat(filepath.Join(dir, as))
 		if err != nil {
-			return false
+			return ""
 		}
 		// Some drives keep the time in steps of two seconds.
 		if there.Mode().IsRegular() && there.Size() == info.Size() && there.ModTime().Sub(info.ModTime()).Abs() <= 2*time.Second {
-			return true
+			return filepath.Join(dir, as)
 		}
 	}
 }
@@ -343,7 +487,7 @@ func (d *desk) copySpare(ctx context.Context, onStep func(SpareStep)) (SpareResu
 	d.files.RLock()
 	defer d.files.RUnlock()
 	defer stayAwake()()
-	lib := d.shelf.Load()
+	lib, isNew := d.shelf.Load(), false
 	if lib == nil {
 		return SpareResult{}, errors.New("choose first where your objects are kept")
 	}
@@ -371,9 +515,11 @@ func (d *desk) copySpare(ctx context.Context, onStep func(SpareStep)) (SpareResu
 	}
 	if err := os.Mkdir(to, 0755); err != nil && !os.IsExist(err) {
 		return SpareResult{}, err
+	} else if err == nil {
+		isNew = true
 	}
 	var out SpareResult
-	var bytes int64
+	var read int64
 	began := time.Now()
 	for i, f := range missing {
 		if ctx.Err() != nil {
@@ -385,28 +531,33 @@ func (d *desk) copySpare(ctx context.Context, onStep func(SpareStep)) (SpareResu
 			out.Problems = append(out.Problems, "A drive was disconnected. Connect it and try again: it goes on with what is missing.")
 			return out, nil
 		}
-		before := bytes
+		before := read
 		err := os.MkdirAll(f.dir, 0755)
 		if err == nil {
 			var dest string
 			var status copyStatus
 			dest, status, err = transfer(f.src, f.dir, true, func(n int64) {
-				bytes += n
-				onStep(SpareStep{float64(bytes) / float64(max(size, 1)), transferText(i+1, len(missing), bytes, size, time.Since(began))})
+				read += n
+				onStep(SpareStep{float64(read) / float64(max(size, 1)), transferText(i+1, len(missing), read, size, time.Since(began))})
 			})
 			if err == nil && status == alreadyThere { // so that it is not read again the next time
 				_ = os.Chtimes(dest, f.info.ModTime(), f.info.ModTime())
 			}
 		}
 		if err != nil {
-			bytes = before + f.info.Size()
+			read = before + f.info.Size()
 			out.Problems = append(out.Problems, fmt.Sprintf("%s: %v", f.src, err))
 			continue
 		}
 		out.Files++
 	}
 	if len(out.Problems) == 0 {
-		if err := d.changeChecks(func(c *doneChecks) { c.Done[copiedKey] = d.now().Format(time.DateOnly) }); err != nil {
+		if err := d.changeChecks(func(c *doneChecks) {
+			c.Done[copiedKey] = d.now().Format(time.DateOnly)
+			if isNew { // all of it was just read back
+				c.Done[verifiedKey] = c.Done[copiedKey]
+			}
+		}); err != nil {
 			out.Problems = append(out.Problems, fmt.Sprintf("Everything was copied, but the date was not saved: %v", err))
 		}
 	}
@@ -479,7 +630,8 @@ func readLastNight(all []collected) (last lastNight) {
 const flatsInTime = 4 * 24 * time.Hour
 
 // reviewDrive adds what the drive and the last night need.
-func reviewDrive(c *Checkup, k known, copied string, now time.Time) {
+func reviewDrive(c *Checkup, k known, done map[string]string, now time.Time) {
+	copied := done[copiedKey]
 	if k.last.night.IsZero() && k.lastVideo.IsZero() {
 		return
 	}
@@ -512,4 +664,17 @@ func reviewDrive(c *Checkup, k known, copied string, now time.Time) {
 	default:
 		c.Fine = append(c.Fine, "Second copy of your photos")
 	}
+	if copied == "" {
+		return
+	}
+	checked := Check{Key: "check of the copy " + done[verifiedKey], Title: "Check of the second copy", Now: "Never", Open: copiedKey,
+		Why: "A file can be damaged with the years without changing its date. This reads both drives and compares them."}
+	if day, err := time.ParseInLocation(time.DateOnly, done[verifiedKey], now.Location()); err == nil {
+		if now.Sub(day) < oldCheck {
+			c.Fine = append(c.Fine, checked.Title)
+			return
+		}
+		checked.Now = ago(day, now)
+	}
+	c.Better = append(c.Better, checked)
 }

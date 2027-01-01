@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -158,19 +159,35 @@ func libraryPlaces(library string) ([]place, error) {
 	return places, nil
 }
 
-// programFromHeader returns the library name of the capture program, or "" if
-// the header does not name a known one.
+var (
+	// What goes after the name of a program: "SharpCap 4.1", "KStars v3.6".
+	programVersion = regexp.MustCompile(`(?i)[\s,(/-]*(\b(version|ver|v)\b)?[\s.(]*(\bv\.?)?\d.*$`)
+	// These write photos that were already processed.
+	processors = regexp.MustCompile(`(?i)pixinsight|siril|deep ?sky ?stacker|astro ?pixel ?processor|deepstack|photoshop|graxpert|astropy|cfitsio`)
+	letters    = regexp.MustCompile(`\pL{3}`)
+)
+
+// programFromHeader returns the library name of the capture program, or "" if the
+// header does not say it. Any program will do: one that is not known has the name
+// that it gives itself.
 func programFromHeader(header map[string]string) string {
+	other := ""
 	for _, key := range []string{"CREATOR", "SWCREATE", "PROGRAM", "SOFTWARE"} {
 		value := strings.ToLower(header[key])
 		switch {
 		case strings.Contains(value, "asiair"):
 			return programASIAIR
+		case strings.Contains(value, "seestar"):
+			return programSeestar
 		case strings.HasPrefix(value, "n.i.n.a"), strings.HasPrefix(value, "nina"), strings.Contains(value, "nighttime imaging"):
 			return programNINA
 		}
+		name := strings.Trim(programVersion.ReplaceAllString(header[key], ""), " -,.")
+		if other == "" && letters.MatchString(name) && len(name) <= 40 && !processors.MatchString(header[key]) {
+			other = safeFolderName(name)
+		}
 	}
-	return ""
+	return other
 }
 
 // choosePlace finds where the captures go, from what their headers say. It asks
@@ -196,9 +213,22 @@ func choosePlace(reader *bufio.Reader, library string, captures []capture) (chos
 	}
 	if program == "" {
 		showWarning("Which program took the photos?")
-		showOption(1, programNINA, "")
-		showOption(2, programASIAIR, "")
-		program = []string{programNINA, programASIAIR}[askOption(reader, 2)-1]
+		known := []string{programNINA, programASIAIR}
+		for _, p := range places {
+			if !slices.ContainsFunc(known, func(k string) bool { return folderKey(k) == folderKey(p.Program) }) {
+				known = append(known, p.Program)
+			}
+		}
+		for i, name := range known {
+			showOption(i+1, name, "")
+		}
+		showOption(len(known)+1, "Another one", "")
+		if n := askOption(reader, len(known)+1); n <= len(known) {
+			program = known[n-1]
+		}
+		for program == "" {
+			program = safeFolderName(ask(reader, "Name of the program"))
+		}
 	}
 	programs, err := visibleFolders(library)
 	if err != nil && !os.IsNotExist(err) {

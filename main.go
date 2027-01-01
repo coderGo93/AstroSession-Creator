@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,7 +84,7 @@ func run(reader *bufio.Reader, start string, now time.Time, memoryFile string) e
 	remembered := loadMemory(memoryFile)
 	showStep("Photos", "Drag the folder with your captures. Enter: skip   all: see your whole collection")
 	var logs logsFolder
-	offers := remembered.offers(findASIAIR(drives, 3*time.Second), findNINA(), root)
+	offers := remembered.offers(slices.DeleteFunc(findASIAIR(drives, 3*time.Second), isSeestarWorks), findNINA(), root)
 	captures, sources := askCaptures(reader, root, now.Location(), offers, &logs, func() {
 		if all, err := lib.collectionPlaces(); err == nil {
 			places = all
@@ -101,7 +102,7 @@ func run(reader *bufio.Reader, start string, now time.Time, memoryFile string) e
 		}
 		remembered.remember(offer{absolute(sources), logs.Path})
 
-		if captures, _ = rescan(sources, now.Location()); !askAnother(reader, captures, now) {
+		if captures = rescan(sources, now.Location()).Captures; !askAnother(reader, captures, now) {
 			offerToOpen(reader, folder)
 			return nil
 		}

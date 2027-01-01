@@ -40,7 +40,8 @@ type copyJob struct {
 	Label        string // filter and exposure
 	Filter       string
 	Exposure     float64 // seconds
-	Keep         bool    // another object of that night still needs the original
+	Keep         bool    // the original stays: another object of that night needs it, or Stay
+	Stay         bool    // another program, or another night, still needs the original
 }
 
 // plan is what will be done, and what the user should know before accepting it.
@@ -134,9 +135,16 @@ func makePlan(reader *bufio.Reader, s session, logs *logsFolder) plan {
 		logs.Path = askFolder(reader, "Logs folder", logs.Hint)
 		logs.Asked = true
 	}
+	known := make(map[string]bool)
 	if logs.Path != "" {
 		for _, j := range findLogs(logs.Path, s) {
-			j.Keep = p.Shared
+			j.Keep = j.Stay || p.Shared
+			known[realPath(j.Src)] = true
+			p.Jobs = append(p.Jobs, j)
+		}
+	}
+	for _, j := range logsOfOthers(s) {
+		if !known[realPath(j.Src)] {
 			p.Jobs = append(p.Jobs, j)
 		}
 	}
@@ -418,6 +426,9 @@ func askCaptures(reader *bufio.Reader, root string, loc *time.Location, offers [
 		if len(res.Videos) > 0 {
 			showNote("%s left there: only the window files them", plural(len(res.Videos), "video"))
 		}
+		if len(res.Seestar) > 0 {
+			showNote("%s of a Seestar left there: only the window files them", plural(len(res.Seestar), "file"))
+		}
 		if res.Ignored > 0 {
 			showNote("%d files that are not FITS were ignored", res.Ignored)
 		}
@@ -494,27 +505,38 @@ func scanWithProgress(src string, loc *time.Location) (scanResult, error) {
 
 // rescan reads the folders again after a transfer. What cannot be read is not
 // offered.
-func rescan(sources []string, loc *time.Location) (all []capture, videos []video) {
+func rescan(sources []string, loc *time.Location) (all scanResult) {
 	seen := make(map[string]bool)
 	for _, src := range sources {
-		res, err := scanWithProgress(src, loc)
-		if err != nil {
-			continue
-		}
-		for _, c := range res.Captures {
-			if key := realPath(c.Path); !seen[key] {
-				seen[key] = true
-				all = append(all, c)
-			}
-		}
-		for _, v := range res.Videos {
-			if key := realPath(v.Path); !seen[key] {
-				seen[key] = true
-				videos = append(videos, v)
-			}
+		if res, err := scanWithProgress(src, loc); err == nil {
+			all.add(res, seen)
 		}
 	}
-	return all, videos
+	return all
+}
+
+// add joins what another folder has. One can be inside of the other.
+func (r *scanResult) add(more scanResult, seen map[string]bool) {
+	isNew := func(path string) bool {
+		key := realPath(path)
+		was := seen[key]
+		seen[key] = true
+		return !was
+	}
+	r.Captures = append(r.Captures, filter(more.Captures, func(c capture) bool { return isNew(c.Path) })...)
+	for _, v := range more.Videos {
+		if isNew(v.Path) {
+			r.Videos = append(r.Videos, v)
+		}
+	}
+	for _, f := range more.Seestar {
+		if isNew(f.Path) {
+			r.Seestar = append(r.Seestar, f)
+		}
+	}
+	r.Unreadable = append(r.Unreadable, more.Unreadable...)
+	r.Ignored += more.Ignored
+	r.Foreign += more.Foreign
 }
 
 // chooseCaptures keeps the lights and flats of this session, asking only when
@@ -545,7 +567,7 @@ func chooseCaptures(reader *bufio.Reader, s session, all []capture) plan {
 		tonight = filter(tonight, func(c capture) bool { return camera[c.Camera] })
 	}
 	if len(tonight) > 0 {
-		used, folder := cameraModel(tonight[0].Camera), cameraModel(s.BaseDir)
+		used, folder := zwoModel(tonight[0].Camera), zwoModel(s.BaseDir)
 		if used != "" && folder != "" && used != folder {
 			showWarning("These captures are from the %s, but this folder is for the %s", used, folder)
 			if !confirm(reader, "Use them anyway?") {
@@ -818,8 +840,8 @@ func findLogs(src string, s session) []copyJob {
 		default:
 			return
 		}
-		if logCoversNight(filepath.Base(path), info.ModTime(), s.Night) {
-			jobs = append(jobs, copyJob{Src: path, DestDir: filepath.Join(s.CapturePath, "Logs"), Size: info.Size()})
+		if covers, others := logOfNight(path, info.ModTime(), s.Night); covers {
+			jobs = append(jobs, copyJob{Src: path, DestDir: filepath.Join(s.CapturePath, "Logs"), Size: info.Size(), Stay: others})
 		} else {
 			skipped++
 		}

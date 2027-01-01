@@ -15,6 +15,10 @@ type ninaProfile struct {
 	Format      string `xml:"ImageFileSettings>FileType"`
 	Compression string `xml:"ImageFileSettings>FITSCompressionType"`
 
+	Sequences string `xml:"SequenceSettings>DefaultSequenceFolder"`
+	Templates string `xml:"SequenceSettings>SequencerTemplatesFolder"`
+	Targets   string `xml:"SequenceSettings>SequencerTargetsFolder"`
+
 	Camera string `xml:"CameraSettings>Id"`
 	Gain   string `xml:"CameraSettings>Gain"`
 	Offset string `xml:"CameraSettings>Offset"`

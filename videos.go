@@ -3,13 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -50,6 +48,9 @@ func isVideo(path string) bool {
 	}
 	return false
 }
+
+// isPhoneVideo is for the format of the Seestar, which no camera program uses.
+func isPhoneVideo(path string) bool { return strings.EqualFold(filepath.Ext(path), ".mp4") }
 
 func isBesideVideo(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -219,48 +220,11 @@ func videoDay(object string, taken time.Time) time.Time {
 	return nightOf(taken)
 }
 
-// videosDir finds or names the folder of an object. A camera is the same with
-// or without "ZWO" and "Pro", if only one folder can be it.
+// videosDir finds or names the folder of an object.
 func videosDir(lib library, program, camera, object string) (string, error) {
-	base := lib.Root
-	if !lib.Plain {
-		programs, err := visibleFolders(lib.Root)
-		if err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
-		here, same, like := "", make(map[string]bool), make(map[string]bool)
-		for _, p := range programs {
-			if folderKey(p) == folderKey(program) {
-				program = p
-			}
-		}
-		for _, p := range programs {
-			cameras, err := visibleFolders(filepath.Join(lib.Root, p))
-			if err != nil {
-				return "", err
-			}
-			for _, c := range cameras {
-				if folderKey(c) == folderKey(cameraFolder(camera)) {
-					if p == program {
-						here = c
-					}
-					same[c] = true
-				} else if model := cameraModel(camera); model != "" && model == cameraModel(c) {
-					like[c] = true
-				}
-			}
-		}
-		name := cameraFolder(camera)
-		switch {
-		case here != "":
-			name = here
-		case len(same) > 0:
-		case len(like) == 1:
-			for c := range like {
-				name = c
-			}
-		}
-		base = filepath.Join(lib.Root, program, name)
+	base, err := cameraBase(lib, program, camera)
+	if err != nil {
+		return "", err
 	}
 	base = filepath.Join(base, videosFolder)
 	names, err := visibleFolders(base)
@@ -275,181 +239,78 @@ func videosDir(lib library, program, camera, object string) (string, error) {
 	return filepath.Join(base, object), nil
 }
 
-// isFiledVideo reports whether a video is already in its place.
-func isFiledVideo(lib library, path string) bool {
-	rel, err := filepath.Rel(realPath(lib.Root), realPath(path))
-	if err != nil {
-		return false
-	}
-	parts, at := strings.Split(filepath.ToSlash(rel), "/"), 2
-	if lib.Plain {
-		at = 0
-	}
-	return parts[0] != ".." && len(parts) > at && parts[at] == videosFolder
-}
-
-// ---- In the window
-
-// videoSet is what was recorded of an object in a night with a camera.
-type videoSet struct {
-	program, camera, object string
-	sure                    bool
-	day                     time.Time
-	videos                  []video
-}
-
-// VideoRow is a line of the review.
-type VideoRow struct {
-	Object, Camera, Program string
-	Sure                    bool // if not, Object is its folder and the user says what it is
-	When, Size              string
-	Count                   int
-}
-
-// ChosenVideos is a line that was accepted, with what was written in it.
-type ChosenVideos struct {
-	N              int
-	Object, Camera string
-}
-
-// groupVideos makes the lines. unknown counts the videos of other programs.
-func groupVideos(all []video) (sets []videoSet, unknown int) {
-	index := make(map[string]int)
-	for _, v := range all {
-		if v.Program == "" {
-			unknown++
-			continue
-		}
-		day := videoDay(v.Object, v.Taken)
-		key := strings.Join([]string{v.Program, v.Camera, v.Object, day.Format(time.DateOnly)}, "\x00")
-		i, there := index[key]
-		if !there {
-			i = len(sets)
-			index[key] = i
-			sets = append(sets, videoSet{v.Program, v.Camera, v.Object, v.Sure, day, nil})
-		}
-		sets[i].videos = append(sets[i].videos, v)
-	}
-	sort.SliceStable(sets, func(i, j int) bool {
-		if !sets[i].day.Equal(sets[j].day) {
-			return sets[i].day.After(sets[j].day)
-		}
-		return sets[i].object < sets[j].object
-	})
-	return sets, unknown
-}
-
-func (s videoSet) row() VideoRow {
-	var size int64
-	for _, v := range s.videos {
-		size += v.Size
-	}
-	return VideoRow{Object: s.object, Camera: cameraFolder(s.camera), Program: programName(s.program), Sure: s.sure,
-		When: s.day.Format("2 January 2006"), Size: formatSize(size), Count: len(s.videos)}
-}
-
-// videoMove is an accepted line, ready to be moved.
-type videoMove struct {
-	n          int
-	title, dir string // dir is the folder of the object
-	jobs       []copyJob
-}
-
-func (d *desk) videoMoves(chosen []ChosenVideos) ([]videoMove, error) {
-	var moves []videoMove
-	used := make(map[int]bool)
-	for _, c := range chosen {
-		if c.N < 0 || c.N >= len(d.videos) || used[c.N] {
-			return nil, errors.New("those videos are not in the review")
-		}
-		used[c.N] = true
-		set := d.videos[c.N]
-		object, camera := set.object, set.camera
-		if !set.sure {
-			if object = solarName(c.Object); object == "" {
-				object = safeFolderName(c.Object)
-			}
-		}
-		if cameraFolder(camera) == "" {
-			camera = cameraFolder(c.Camera)
-		}
-		if object == "" || camera == "" {
-			return nil, errors.New("write what is in the videos, and the camera")
-		}
-		dir, err := videosDir(d.lib, set.program, camera, object)
-		if err != nil {
-			return nil, err
-		}
-		move := videoMove{n: c.N, title: filepath.Base(dir), dir: dir}
-		for _, v := range set.videos {
-			// A name that was just written may change the day.
-			day := videoDay(object, v.Taken)
-			to := filepath.Join(dir, day.Format("2006"), day.Format("January"), day.Format("02"))
-			// The video goes last: while it is in the source, it is offered again.
-			for _, f := range append(append([]fileSize{}, v.Beside...), v.fileSize) {
-				move.jobs = append(move.jobs, copyJob{Src: f.Path, DestDir: to, Size: f.Size})
-			}
-		}
-		moves = append(moves, move)
-	}
-	return moves, nil
-}
-
-// carryVideos does what was accepted, as carryOut does with a session.
-func carryVideos(root string, m videoMove) (done bool) {
-	defer stayAwake()()
-	for _, j := range m.jobs {
-		if err := os.MkdirAll(j.DestDir, 0755); err != nil {
-			showError("Could not create the folders, so nothing was moved: %v", err)
-			return false
-		}
-	}
-	return moveFiles(root, m.jobs)
-}
-
 // KeptVideos are the videos of an object in the collection.
 type KeptVideos struct {
 	Name, With, Size, Folder string
 	Count, Days              int
+	Pictures                 []Picture // the thumbnails that came with them
 }
 
-func countVideos(dir string) (count, days int, size int64, last time.Time) {
+// keptVideos is what a folder has.
+type keptVideos struct {
+	count, days int
+	size        int64
+	last        time.Time
+	thumbnails  []picture
+}
+
+func countVideos(dir string) (k keptVideos) {
 	in := make(map[string]bool)
 	_ = walkFiles(dir, func(path string, info os.FileInfo) {
-		if !isVideo(path) {
+		if strings.HasSuffix(path, "_thn.jpg") {
+			k.thumbnails = append(k.thumbnails, newPicture(path, info))
+		}
+		if !isVideo(path) && !isPhoneVideo(path) {
 			return
 		}
-		count++
-		size += info.Size()
+		k.count++
+		k.size += info.Size()
 		in[filepath.Dir(path)] = true
-		if info.ModTime().After(last) {
-			last = info.ModTime()
+		if info.ModTime().After(k.last) {
+			k.last = info.ModTime()
 		}
 	})
-	return count, len(in), size, last
+	k.days = len(in)
+	return k
 }
 
 // readKeptVideos lists the videos of the library. It only reads.
-func readKeptVideos(lib library) (all []KeptVideos, last time.Time) {
+func readKeptVideos(lib library, offer func([]picture)) (all []KeptVideos, last time.Time) {
 	pattern := filepath.Join("*", "*", videosFolder, "*")
 	if lib.Plain {
 		pattern = filepath.Join(videosFolder, "*")
 	}
 	dirs := foldersLike(lib.Root, pattern)
+	if !lib.Plain {
+		for _, dir := range foldersLike(lib.Root, filepath.Join(programSeestar, "Subs", "*")) {
+			if strings.HasSuffix(dir, "_video") {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
 	for _, dir := range dirs {
-		count, days, size, newest := countVideos(dir)
-		if count == 0 {
+		k := countVideos(dir)
+		if k.count == 0 {
 			continue
 		}
-		if newest.After(last) {
-			last = newest
+		if k.last.After(last) {
+			last = k.last
 		}
-		with := ""
-		if !lib.Plain {
+		offer(k.thumbnails)
+		one := KeptVideos{Name: filepath.Base(dir), Size: formatSize(k.size), Folder: dir, Count: k.count, Days: k.days}
+		for _, p := range k.thumbnails {
+			one.Pictures = append(one.Pictures, Picture(p))
+		}
+		if object, isSeestar := strings.CutSuffix(one.Name, "_video"); isSeestar {
+			one.Name, one.With = object, programSeestar
+			if name := solarName(object); name != "" {
+				one.Name = name
+			}
+		} else if !lib.Plain {
 			camera := filepath.Dir(filepath.Dir(dir))
-			with = fmt.Sprintf("%s, %s", programName(filepath.Base(filepath.Dir(camera))), filepath.Base(camera))
+			one.With = fmt.Sprintf("%s, %s", programName(filepath.Base(filepath.Dir(camera))), filepath.Base(camera))
 		}
-		all = append(all, KeptVideos{Name: filepath.Base(dir), With: with, Size: formatSize(size), Folder: dir, Count: count, Days: days})
+		all = append(all, one)
 	}
 	return all, last
 }

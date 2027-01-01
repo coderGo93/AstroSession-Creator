@@ -29,9 +29,10 @@ type capture struct {
 	How     settings
 	Night   time.Time // zero when unknown
 
-	Exposure float64 // seconds, 0 when unknown
-	Guessed  bool    // the header has no type; Kind comes from the folder or name
-	Conflict bool    // the header says one type and the folder or name another
+	Exposure    float64 // seconds, 0 when unknown
+	Calibration string  // bias or darks, if the header says so
+	Guessed     bool    // the header has no type; Kind comes from the folder or name
+	Conflict    bool    // the header says one type and the folder or name another
 }
 
 type scanResult struct {
@@ -39,6 +40,7 @@ type scanResult struct {
 	Unreadable []string // FITS files whose header could not be read
 	Ignored    int      // other files
 	Videos     []video
+	Seestar    []seestarFile
 	Foreign    int // of those, photos in formats that N.I.N.A. can also write
 }
 
@@ -47,6 +49,7 @@ type scanResult struct {
 func scanCaptures(root string, loc *time.Location, progress func(files int)) (scanResult, error) {
 	var res scanResult
 	var videos, others []foundFile
+	var seestar []capture
 	err := walkPhotos(root, func(path string, info os.FileInfo, header map[string]string, err error) {
 		if !isFITS(path) {
 			file := foundFile{fileSize{path, info.Size()}, info.ModTime()}
@@ -54,7 +57,7 @@ func scanCaptures(root string, loc *time.Location, progress func(files int)) (sc
 				videos = append(videos, file)
 				return
 			}
-			if isBesideVideo(path) {
+			if isBesideVideo(path) || isPhoneVideo(path) {
 				others = append(others, file)
 			}
 			res.Ignored++
@@ -67,9 +70,16 @@ func scanCaptures(root string, loc *time.Location, progress func(files int)) (sc
 			res.Unreadable = append(res.Unreadable, path)
 			return
 		}
-		progress(len(res.Captures) + 1)
-		res.Captures = append(res.Captures, newCapture(root, path, info.Size(), header, loc))
+		progress(len(res.Captures) + len(seestar) + 1)
+		c := newCapture(root, path, info.Size(), header, loc)
+		if c.Program == programSeestar {
+			seestar = append(seestar, c)
+			return
+		}
+		res.Captures = append(res.Captures, c)
 	})
+	res.Seestar, videos, others = pickSeestar(seestar, videos, others, loc)
+	res.Ignored -= len(res.Seestar) - len(seestar)
 	res.Videos = readVideos(root, videos, others, loc)
 	for _, v := range res.Videos {
 		res.Ignored -= len(v.Beside)
@@ -190,6 +200,9 @@ func newCapture(root, path string, size int64, header map[string]string, loc *ti
 	case c.Kind != kindOther:
 		c.Conflict = hint != "" && hint != c.Kind
 	}
+	if hint != kindLight && hint != kindFlat {
+		c.Calibration = calibrationFrom(header["IMAGETYP"])
+	}
 	if t, ok := captureTime(header, filepath.Base(path), loc); ok {
 		c.Taken, c.Night = t, nightOf(t)
 	}
@@ -255,7 +268,18 @@ func captureTime(header map[string]string, name string, loc *time.Location) (tim
 
 var cameraPattern = regexp.MustCompile(`(?i)ASI\s*\d+\s*M[CM]`)
 
-// cameraModel returns the ZWO model in s ("ASI2600MC"), or "" if there is none.
-func cameraModel(s string) string {
+// zwoModel returns the ZWO model in s ("ASI2600MC"), or "" if there is none.
+func zwoModel(s string) string {
 	return strings.ToUpper(strings.ReplaceAll(cameraPattern.FindString(s), " ", ""))
+}
+
+// Words of the names of cameras that some programs leave out.
+var cameraExtras = regexp.MustCompile(`(?i)\b(zwo|qhyccd|player ?one|touptek|svbony|altair|atik|moravian|omegon|canon|nikon|sony|ascom|camera|pro)\b|\(\d+\)|#\d+`)
+
+// cameraModel is the name of any camera without its brand, to compare it.
+func cameraModel(s string) string {
+	if model := zwoModel(s); model != "" {
+		return model
+	}
+	return folderKey(cameraExtras.ReplaceAllString(s, ""))
 }

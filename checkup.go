@@ -40,6 +40,8 @@ type Care struct {
 // Checkup is all of it, the most important first.
 type Checkup struct {
 	Fix, Better, Plugins, Ignored []Check
+	Nights                        []Check // from the logs
+	Logs                          []LogNight
 	Fine                          []string
 	Installed                     []Plugin
 	Care                          []Care
@@ -55,7 +57,8 @@ var cares = []Care{
 	{ID: "guidedarks", Title: "PHD2 darks", When: "After changing the guide camera, its binning or its gain."},
 	{ID: "desiccant", Title: "Camera desiccant", When: "When it fogs or frosts inside. ZWO explains how to dry it."},
 	{ID: copiedKey, Title: "Second copy of your photos", When: "After each session, on another drive.", Open: copiedKey},
-	{ID: settingsKey, Title: "Copy of the N.I.N.A. settings", When: "By itself, when they change. It is next to your photos, in " + settingsFolder + "."},
+	{ID: verifiedKey, Title: "Check of the second copy", When: "Twice a year. Both drives are read whole, so leave it working.", Open: copiedKey},
+	{ID: settingsKey, Title: "Copy of the N.I.N.A. settings", When: "By itself, when they change: profiles, sequences and Target Scheduler. It is next to your photos, in " + settingsFolder + "."},
 }
 
 const settingsKey = "settings"
@@ -74,6 +77,7 @@ type known struct {
 	filters   []string // as the photos name them
 	last      lastNight
 	lastVideo time.Time
+	cameras   []string
 }
 
 func readChecks(root string) (doneChecks, error) {
@@ -111,11 +115,12 @@ func (d *desk) Checkup() (Checkup, error) {
 	for _, r := range k.reminders {
 		c.Fix = append(c.Fix, Check{Key: r.Key, Title: r.Title, Now: r.Now, Why: r.Text})
 	}
-	reviewDrive(&c, k, done.Done[copiedKey], d.now())
+	reviewDrive(&c, k, done.Done, d.now())
 	if data := ninaData(); data != "" {
 		c.NINA = true
 		reviewNINA(&c, data, k, d.now())
 	}
+	reviewLogs(&c, d.loggedNights(lib.Root))
 	hide := func(checks []Check) (shown []Check) {
 		for _, one := range checks {
 			if slices.Contains(done.Ignored, one.Key) {
@@ -126,7 +131,7 @@ func (d *desk) Checkup() (Checkup, error) {
 		}
 		return shown
 	}
-	c.Fix, c.Better, c.Plugins = hide(c.Fix), hide(c.Better), hide(c.Plugins)
+	c.Fix, c.Nights, c.Better, c.Plugins = hide(c.Fix), hide(c.Nights), hide(c.Better), hide(c.Plugins)
 	today := d.now()
 	for _, care := range cares {
 		care.Last = done.Done[care.ID]
@@ -135,7 +140,7 @@ func (d *desk) Checkup() (Checkup, error) {
 			if made := guideDarks(); made.Format(time.DateOnly) > care.Last && !made.IsZero() {
 				care.Last, care.From = made.Format(time.DateOnly), "Read from PHD2"
 			}
-		case copiedKey:
+		case copiedKey, verifiedKey:
 			care.From = "Noted by itself"
 		case settingsKey:
 			care.Last, care.From = "", "Made by itself"
@@ -186,7 +191,7 @@ func guideDarks() (last time.Time) {
 
 // Done saves when something was done, as 2026-12-31, or "" to forget it.
 func (d *desk) Done(id, day string) error {
-	if id == copiedKey || id == settingsKey || !slices.ContainsFunc(cares, func(c Care) bool { return c.ID == id }) {
+	if id == copiedKey || id == verifiedKey || id == settingsKey || !slices.ContainsFunc(cares, func(c Care) bool { return c.ID == id }) {
 		return errors.New("that is not in the list")
 	}
 	if day != "" {
@@ -249,5 +254,14 @@ func photoFilters(all []collected) (names []string) {
 		}
 	}
 	sort.Strings(names)
+	return names
+}
+
+func cameraNames(places []place) (names []string) {
+	for _, p := range places {
+		if p.Camera != "" && !slices.Contains(names, p.Camera) {
+			names = append(names, p.Camera)
+		}
+	}
 	return names
 }

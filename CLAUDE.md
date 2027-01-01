@@ -18,15 +18,18 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `angle.go`: angulo de la camara (uno y su opuesto son iguales); `awake_*.go`: la computadora no se duerme mientras
   `carryOut` trabaja; `eject*.go`: expulsa los discos despues de cerrar, porque la app corre desde el disco
 - `nights.go`: como estuvo cada noche y que fotos revisar, comparadas solo con las de su noche; `judge.go` mide cada foto y
-  `nightlog.go` lee los logs del ASIAIR y de PHD2. Solo avisa. `filters.go`: nombres comunes de filtros, solo al mostrar
-- `seestar.go`: fotos del Seestar en la coleccion, nunca como destino; `notes.go`: metas y notas
+  `nightlog.go` lee los logs del ASIAIR, N.I.N.A. y PHD2. Solo avisa.
+  `logcheck.go`: que fallo en las ultimas noches segun sus logs, para Checkup; sus limites estan en `logRules`. `filters.go`: nombres comunes de filtros, solo al mostrar
+- `parcels.go`: lo que se guarda fuera de las noches: videos, bias, darks y Seestar. De `MyWorks` (la memoria del Seestar) solo se copia
+- `seestar.go`: fotos del Seestar en la coleccion; `notes.go`: metas y notas
   (`AstroSession notes.json`, junto a las fotos) y noches para AstroBin
 - `calibration.go`: recuerda cuando repetir bias y darks; los lee de las carpetas `Bias*` y `Dark*` junto a `Objects`
 - `checkup.go`: pestana Checkup y fechas de cuidado del equipo (`AstroSession checks.json`, junto a las fotos); `ninacheck.go`:
   compara perfiles y plugins de N.I.N.A., solo lee. `catalog/plugins.tsv`: textos a mano, fechas con `plugins.py` antes de publicar
 - `videos.go`: videos de planetas a `Videos/`, junto a `Objects`; camara y fecha salen de los metadatos (encabezado SER y el `.txt`)
-- `backup.go`: segunda copia en otro disco (nunca borra ni reemplaza), copia de los perfiles de N.I.N.A. en `NINA settings`,
+- `backup.go`: segunda copia en otro disco (nunca borra ni reemplaza), copia de perfiles, secuencias y Target Scheduler en `NINA settings`,
   y avisos de espacio y de flats de la ultima noche
+- `verify.go`: lee las dos copias completas y las compara; no repara nada
 - `outlook.go`: vista previa apilada de cada objeto, guardada en la computadora; `stack.go` lee y suma los lights, `align.go`
   los alinea por estrellas y `develop.go` aclara el resultado. Solo leen. `shelf` y `files` (`window.go`): la coleccion no
   espera a la lectura de fotos, pero si a una transferencia
@@ -71,7 +74,7 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - Probar siempre con archivos de mentira, nunca con capturas reales.
 - Debe funcionar en Windows, macOS y Linux: rutas con `filepath`.
 - Dependencia aprobada: Wails, solo detras del tag `window`. Lo demas, biblioteca estandar, salvo que se apruebe otra.
-- Solo `carryOut` (`import.go`) ejecuta una sesion, para la ventana y la terminal; los videos, `carryVideos`. Los lights pasan al final: mientras
+- Solo `carryOut` (`import.go`) ejecuta una sesion, para la ventana y la terminal; lo demas (videos, bias, darks, Seestar), `carryExtra`. Los lights pasan al final: mientras
   queden en el origen, el objeto se vuelve a ofrecer y una transferencia cortada se puede completar.
 
 ## Revisor por defecto
