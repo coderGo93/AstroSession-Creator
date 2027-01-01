@@ -117,8 +117,14 @@ dialog p { margin: 8px 0 0; overflow-wrap: anywhere; }
 
 .col { display: grid; gap: 32px; margin-top: 24px; }
 .col h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.row { display: grid; grid-template-columns: minmax(100px, auto) 1fr 76px; gap: 16px; align-items: center; padding: 4px 0; font-variant-numeric: tabular-nums; }
-.row span:last-child { text-align: right; }
+.row { display: grid; grid-template-columns: 112px 1fr 76px; gap: 16px; align-items: center; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.row > :nth-child(3) { text-align: right; }
+.row small { grid-column: 2 / -1; margin-top: -14px; color: var(--dim); font-size: 13px; }
+.gear { margin: 8px 0 4px; }
+.col details { margin-top: 4px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 4px 0 0; font-variant-numeric: tabular-nums; user-select: text; }
+dt { color: var(--text); }
+dd { margin: 0; }
 .bar { height: 8px; border-radius: 4px; background: var(--surface); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

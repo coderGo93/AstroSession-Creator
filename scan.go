@@ -26,6 +26,7 @@ type capture struct {
 	Camera  string
 	Program string    // library name of the capture program, "" when unknown
 	Taken   time.Time // zero when unknown
+	How     settings
 	Night   time.Time // zero when unknown
 
 	Exposure float64 // seconds, 0 when unknown
@@ -37,6 +38,7 @@ type scanResult struct {
 	Captures   []capture
 	Unreadable []string // FITS files whose header could not be read
 	Ignored    int      // files that are not FITS
+	Foreign    int      // of those, photos in formats that N.I.N.A. can also write
 }
 
 // scanCaptures walks the whole folder and reads every FITS header. A file may
@@ -46,6 +48,9 @@ func scanCaptures(root string, loc *time.Location, progress func(files int)) (sc
 	err := walkFiles(root, func(path string, info os.FileInfo) {
 		if !isFITS(path) {
 			res.Ignored++
+			if isForeign(path) {
+				res.Foreign++
+			}
 			return
 		}
 		header, err := readFITSHeader(path)
@@ -62,6 +67,17 @@ func scanCaptures(root string, loc *time.Location, progress func(files int)) (sc
 func isFITS(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".fit", ".fits", ".fts":
+		return true
+	}
+	return false
+}
+
+// foreignAdvice is for photos that would be left behind without noticing.
+const foreignAdvice = "XISF, TIFF or compressed FITS, which are not read, so they stay where they are. To use this program, set N.I.N.A. to save FITS without compression"
+
+func isForeign(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".xisf", ".fz", ".tif", ".tiff":
 		return true
 	}
 	return false
@@ -100,6 +116,7 @@ func newCapture(root, path string, size int64, header map[string]string, loc *ti
 		Program: programFromHeader(header),
 	}
 	c.Exposure = exposureTime(header)
+	c.How = settingsFrom(header)
 	rel, err := filepath.Rel(filepath.Dir(root), path)
 	if err != nil {
 		rel = filepath.Base(path)

@@ -266,10 +266,14 @@ async function collectionView() {
     if (!c) return;
     view = 'collection'; current('C'); footer();
     if (!c.Objects?.length) return show(h('h1', {}, 'Nothing here yet'), h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'));
-    show(h('h1', {}, `${c.Hours} of light`), h('div', {className: 'sub'}, `${plural(c.Objects.length, 'object')}, ${plural(c.Lights, 'photo')}`),
+    show(h('h1', {}, `${c.Hours} of light`), h('div', {className: 'sub'}, `${plural(c.Objects.length, 'object')}, ${plural(c.Lights, 'light')}`),
+      c.Unreadable > 0 && h('p', {className: 'warn'}, `${plural(c.Unreadable, 'photo')} could not be read and ${c.Unreadable == 1 ? 'is' : 'are'} not in the totals.`),
       h('div', {className: 'col'}, c.Objects.map(o => h('section', {}, h('h2', {}, tidy(o.Name)), h('div', {className: 'bits'}, `${o.Hours} in ${plural(o.Nights, 'night')}. Last: ${tidy(o.Last)}`),
-        (o.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time))),
-        (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n)))))));
+        (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`)),
+          (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))]),
+        (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n))),
+        h('details', {}, h('summary', {}, 'Each night'), h('dl', {}, (o.EachNight || []).map(n => [h('dt', {}, tidy(n.When)), h('dd', {}, n.What)])),
+          o.Rejected > 0 && h('p', {}, `${plural(o.Rejected, 'rejected light')}, not counted in the hours.`))))));
   } catch (e) { fail(e); }
 }
 

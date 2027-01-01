@@ -72,9 +72,9 @@ func (m *memory) save() {
 	_ = os.WriteFile(m.path, data, 0644)
 }
 
-// offers lists the connected ASIAIR drives and then the remembered folders that
-// exist now. None of them contains the destination.
-func (m memory) offers(drives []string, root string) []offer {
+// offers lists the connected ASIAIR drives, the remembered folders that exist
+// now, and where N.I.N.A. saves. None of them contains the destination.
+func (m memory) offers(drives, nina []string, root string) []offer {
 	var all []offer
 	seen := make(map[string]bool)
 	add := func(o offer) {
@@ -93,6 +93,9 @@ func (m memory) offers(drives []string, root string) []offer {
 	}
 	for _, o := range m.Recent {
 		add(o)
+	}
+	for _, dir := range nina {
+		add(offer{Captures: []string{dir}})
 	}
 	return all
 }
@@ -153,8 +156,8 @@ func logsNear(dir string, captures []capture) string {
 		}
 	}
 	// N.I.N.A. on Windows
-	if local := os.Getenv("LOCALAPPDATA"); local != "" && len(captures) > 0 && captures[0].Program != programASIAIR {
-		if logs := filepath.Join(local, "NINA", "Logs"); isFolder(logs) {
+	if data := ninaData(); data != "" && len(captures) > 0 && captures[0].Program != programASIAIR {
+		if logs := filepath.Join(data, "Logs"); isFolder(logs) {
 			return logs
 		}
 	}

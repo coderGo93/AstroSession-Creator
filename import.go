@@ -411,6 +411,9 @@ func askCaptures(reader *bufio.Reader, root string, loc *time.Location, offers [
 		if res.Ignored > 0 {
 			showNote("%d files that are not FITS were ignored", res.Ignored)
 		}
+		if res.Foreign > 0 {
+			showWarning("%s in %s", plural(res.Foreign, "photo"), foreignAdvice)
+		}
 		if near := logsNear(src, res.Captures); near != "" && logs.Hint == "" {
 			logs.Hint = near
 		}
@@ -729,7 +732,7 @@ func displayName(name string) string {
 
 func filterName(name string) string {
 	if name == "" {
-		return "no filter"
+		return "unknown filter" // the photo does not say it, which is not the same as none
 	}
 	return name
 }

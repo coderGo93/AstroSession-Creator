@@ -11,9 +11,9 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **Stand-Alone**: No Python, no `astroquery` pip modules, nothing to install. The window uses the web engine that macOS and Windows already have (on a Windows without WebView2, it offers to install it).
 - **Preview First**: Shows the folders, files, sizes and warnings before doing anything. Nothing is created or moved until you confirm.
 - **One Launcher for Everything**: Next to an `AstroPhotography` folder, it reads the capture program and camera from the photos and picks the folder. It asks only for what the photos do not say, and points out every new folder before creating it.
-- **Mostly Enter**: It finds a connected ASIAIR drive, remembers the folders used in each computer, and proposes the night and the object from the photos. When it finishes, it offers the next object.
+- **Mostly Enter**: It finds a connected ASIAIR drive and the photos folder and logs of N.I.N.A., remembers the folders used in each computer, and proposes the night and the object from the photos. When it finishes, it offers the next object.
 - **Exposure and Flats**: The preview adds up the hours per filter, tonight and in total, and warns about filters without flats.
-- **Your Whole Collection**: Open the Collection tab, or type `all` in the terminal when it asks for the photos, to see every object with its nights, hours per filter and nights without flats. It only reads.
+- **Your Whole Collection**: Open the Collection tab, or type `all` in the terminal when it asks for the photos, to see every object with its nights, hours per filter, equipment, exposures, gain, temperature, rejected lights and nights without flats. It only reads.
 - **What You Have**: It shows how many objects and nights you have when it opens, and the nights of the object you choose.
 - **History**: `AstroSession history.csv`, next to your objects, records where every file came from and where it went.
 - **All Your Sessions**: If an object was captured with several programs or cameras, `PixInsight/All sessions.txt` lists every night and where it is. The photos of each one stay in their own folder.
@@ -27,7 +27,7 @@ First [install the launcher](#recommended-open-with-a-double-click-always-up-to-
 ### In the window (macOS and Windows)
 1. Connect the drive with your photos and the one with your objects, and double-click the launcher.
 2. If it does not know where your objects are, drag or choose your `AstroPhotography` folder. It remembers it.
-3. Drag the folder written by N.I.N.A. or ASIAIR, or click to choose it. Next time it reads it by itself, as it does with a connected ASIAIR drive.
+3. Drag the folder written by N.I.N.A. or ASIAIR, or click to choose it. It finds by itself a connected ASIAIR drive, the folder set in the N.I.N.A. of that computer, and the last folder you used.
 4. Answer its questions, if any, such as a name it does not recognize. **Leave it for later** keeps that object in the source.
 5. Check the night: each number on the strip is an object of the list. Uncheck what you do not want to move, and open **Details** to see the destination folders.
 6. Press **Transfer**. Nothing moves before this. Keep both drives connected until it says **Done**.
@@ -38,6 +38,8 @@ If a drive is disconnected halfway, connect it and press **Try again**: it goes 
 Run it and follow the questions: photos, object and date. Enter accepts what it proposes, and it shows a preview before asking for confirmation. Type `all` when it asks for the photos to see your collection.
 
 ### Good to know
+- Everything comes from the headers of the photos. **Unknown filter** means that the photo does not say it, as when the ASIAIR had no filter set.
+- N.I.N.A. must save FITS without compression. Photos in XISF, TIFF or compressed FITS stay where they are, with a warning.
 - The originals leave the source: on the same drive they are moved, and to another drive they are removed after the copy is verified. To keep them, make your own copy first.
 - On macOS, the first time it may ask for permission to use the external drive.
 - Windows cannot read drives formatted for Mac (APFS or HFS+) without extra software. exFAT works on both.

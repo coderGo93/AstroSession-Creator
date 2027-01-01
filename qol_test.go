@@ -169,11 +169,11 @@ func TestMemory(t *testing.T) {
 
 	usb := filepath.Join(dir, "asiair")
 	want := []offer{{Captures: []string{usb}}, {[]string{nina}, "logs"}}
-	if got := loadMemory(path).offers([]string{usb}, library); !reflect.DeepEqual(got, want) {
+	if got := loadMemory(path).offers([]string{usb}, nil, library); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 	writeFile(t, path, "{broken")
-	if got := loadMemory(path).offers(nil, library); got != nil {
+	if got := loadMemory(path).offers(nil, nil, library); got != nil {
 		t.Errorf("broken file: got %v", got)
 	}
 }
@@ -231,7 +231,7 @@ func TestWithoutFlats(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
 		}
 	}
-	if got := withoutFlats([]copyJob{light("")}, filepath.Join(dir, "missing")); !reflect.DeepEqual(got, []string{"no filter"}) {
+	if got := withoutFlats([]copyJob{light("")}, filepath.Join(dir, "missing")); !reflect.DeepEqual(got, []string{"unknown filter"}) {
 		t.Errorf("no flats at all: got %v", got)
 	}
 }

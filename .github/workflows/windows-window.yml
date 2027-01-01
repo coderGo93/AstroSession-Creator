@@ -1,0 +1,79 @@
+name: Windows window
+
+# Opens the real window on Windows and transfers fake photos with it. The
+# releases need it; it can also be run by hand, which tries the launcher too.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CAPTURE: |
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    function Capture($file) {
+      $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      $image = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+      [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+      $image.Save($file)
+    }
+
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+      - name: Build it with the automatic check
+        env: { CGO_ENABLED: 0 }
+        run: go build -tags "window windowtest production" -ldflags "-H windowsgui" -o check.exe .
+      - name: Use the window
+        shell: pwsh
+        run: |
+          Invoke-Expression $env:CAPTURE
+          New-Item -ItemType Directory shots | Out-Null
+          $check = Start-Process python -ArgumentList 'window/check/check.py', 'check.exe', 'reports' -NoNewWindow -PassThru
+          $null = $check.Handle # without it, the exit code is lost
+          for ($i = 0; -not $check.HasExited; $i++) {
+            try { Capture "$PWD\shots\$('{0:d3}' -f $i).png" } catch { Write-Host "no screenshot: $_" }
+            Start-Sleep -Milliseconds 700
+          }
+          exit $check.ExitCode
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-window
+          path: |
+            shots
+            reports
+
+  launcher:
+    if: github.event_name == 'workflow_dispatch' # it downloads the last release
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open the last release with the launcher
+        shell: pwsh
+        run: |
+          Invoke-Expression $env:CAPTURE
+          $drive = "$env:RUNNER_TEMP\My drive"
+          New-Item -ItemType Directory "$drive\AstroPhotography" | Out-Null
+          Copy-Item AstroSession.bat $drive
+          cmd /c "`"$drive\AstroSession.bat`""
+          Start-Sleep 12
+          Capture "$PWD\launcher.png"
+          $app = Get-CimInstance Win32_Process -Filter "Name = 'AstroSession.exe'"
+          $app | Format-List CommandLine
+          Get-Content "$drive\.astrosession\Windows\version"
+          if (-not $app) { Write-Error 'the window is not open'; exit 1 }
+          Stop-Process -Id $app.ProcessId
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-launcher
+          path: launcher.png

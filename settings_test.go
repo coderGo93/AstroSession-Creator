@@ -1,0 +1,61 @@
+package main
+
+import (
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+// Headers as ASIAIR and N.I.N.A. write them.
+func TestEquipmentAndSubs(t *testing.T) {
+	shot := func(seconds, focal, gain string) settings {
+		return settingsFrom(map[string]string{"CREATOR": "ZWO ASIAIR Plus", "INSTRUME": "ZWO ASI2600MC Pro", "TELESCOP": "ZWO AM5N",
+			"FOCALLEN": focal, "EXPTIME": seconds, "GAIN": gain, "SET-TEMP": "-5"})
+	}
+	all := []settings{shot("90.", "1466", "100"), shot("180.", "1468", "100."), shot("180.", "1470", "100")}
+	for _, c := range []struct {
+		name, got, want string
+	}{
+		{"equipment", equipment(all), "ASIAIR, ASI2600MC Pro, ZWO AM5N, 1468 mm"},
+		{"subs", subs(all), "2 × 180s, 1 × 90s, gain 100, -5 °C"},
+		{"two telescopes", equipment(append(all, shot("60.", "250", "100"))), "ASIAIR, ASI2600MC Pro, ZWO AM5N, 250 to 1470 mm"},
+		{"nothing known", equipment([]settings{settingsFrom(nil)}), ""},
+		{"nothing known", subs([]settings{settingsFrom(nil)}), "1 × unknown exposure"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, c.got, c.want)
+		}
+	}
+}
+
+func TestWindowCollectionDetails(t *testing.T) {
+	d := newDrive(t)
+	photo := func(path, filter, seconds string) {
+		writeFITS(t, filepath.Join(d.root, filepath.FromSlash(asiair+path)), "x", "CREATOR = 'ZWO ASIAIR Plus'", "INSTRUME= 'ZWO ASI2600MC Pro'",
+			"GUIDECAM= 'ZWO ASI174MM Mini'", "FILTER  = '"+filter+"'", "EXPTIME =  "+seconds, "GAIN    = 100")
+	}
+	photo("M101/2026/Mar/Night_17/Lights/a.fit", "RGB", "180.")
+	photo("M101/2026/Mar/Night_17/Lights/b.fit", "RGB", "180.")
+	photo("M101/2026/Mar/Night_17/Flats/f.fit", "RGB", "1.")
+	photo("M101/2026/Mar/Night_19/Lights/c.fit", "", "300.")
+	photo("Rejected/M101/2026/Mar/Night_17/Lights/r.fit", "RGB", "180.")
+	w, _ := d.window("")
+	c := must[Collection](t)(w.Collection())
+	if len(c.Objects) != 1 {
+		t.Fatalf("%+v", c)
+	}
+	o := c.Objects[0]
+	if want := []Setup{{Gear: "ASIAIR, ASI2600MC Pro", Guide: "ASI174MM Mini", Filters: []Amount{
+		{Name: "RGB", Time: "6m", How: "2 × 180s, gain 100", Fraction: 1},
+		{Name: "unknown filter", Time: "5m", How: "1 × 300s, gain 100", Fraction: 300.0 / 360},
+	}}}; !reflect.DeepEqual(o.Setups, want) {
+		t.Errorf("setups %+v\nwant   %+v", o.Setups, want)
+	}
+	if want := []KeptNight{{"Night_19 Mar 2026, 18 to 19", "unknown filter 5m: 1 × 300s, gain 100"},
+		{"Night_17 Mar 2026, 16 to 17", "RGB 6m: 2 × 180s, gain 100. 1 flat"}}; !reflect.DeepEqual(o.EachNight, want) {
+		t.Errorf("nights %+v\nwant   %+v", o.EachNight, want)
+	}
+	if o.Rejected != 1 || c.Lights != 3 {
+		t.Errorf("rejected %d, lights %d", o.Rejected, c.Lights)
+	}
+}

@@ -141,7 +141,7 @@ func (d *desk) home() Home {
 }
 
 func (d *desk) offers() []offer {
-	return d.memory.offers(findASIAIR(drives, 3*time.Second), d.lib.Root)
+	return d.memory.offers(findASIAIR(drives, 3*time.Second), findNINA(), d.lib.Root)
 }
 
 // UseLibrary keeps the objects in the library that dir has. Without one, it
@@ -177,6 +177,7 @@ type Mark struct {
 // Amount is a filter and exposure, or the total of a filter.
 type Amount struct {
 	Name, Time string
+	How        string // how the photos were taken
 	Count      int
 	Fraction   float64
 }
@@ -246,7 +247,7 @@ func (d *desk) read(o offer) error {
 	}
 	var found []capture
 	var remarks []string
-	ignored := 0
+	ignored, foreign := 0, 0
 	seen := make(map[string]bool)
 	for _, dir := range o.Captures {
 		if contains(dir, d.lib.Root) {
@@ -271,11 +272,14 @@ func (d *desk) read(o offer) error {
 			remarks = append(remarks, fmt.Sprintf("%s could not be read and will stay where they are, such as %s", plural(n, "FITS file"), res.Unreadable[0]))
 		}
 		ignored += res.Ignored
+		foreign += res.Foreign
 		if logs.Path == "" {
 			logs.Path = logsNear(dir, res.Captures)
 		}
 	}
-	if len(found) == 0 && ignored > 0 {
+	if foreign > 0 {
+		remarks = append(remarks, fmt.Sprintf("%s in %s", plural(foreign, "photo"), foreignAdvice))
+	} else if len(found) == 0 && ignored > 0 {
 		remarks = append(remarks, fmt.Sprintf("There are no FITS photos there, only %s of other types", plural(ignored, "file")))
 	}
 	d.sources, d.logs, d.remarks = o.Captures, logs, remarks
@@ -484,10 +488,12 @@ func (d *desk) plan(it *item, when time.Time) (err error) {
 
 // describe fills in what the page shows of the items.
 func (d *desk) describe(r *Review, when time.Time) {
-	several := false
+	how := make(map[string]settings)
+	for _, c := range d.found {
+		how[c.Path] = c.How
+	}
 	files := make(map[string]int64)
 	for _, it := range d.items {
-		several = several || it.gear != d.items[0].gear
 		o := Object{Left: it.left, Title: d.title(it), Gear: gearName(it.gear)}
 		if it.left {
 			r.Objects = append(r.Objects, o)
@@ -495,11 +501,13 @@ func (d *desk) describe(r *Review, when time.Time) {
 		}
 		details := make(map[string]detail)
 		seconds := 0.0
+		var used []settings
 		for _, j := range it.p.Jobs {
 			files[j.Src] = j.Size
 			switch filepath.Base(j.DestDir) {
 			case kindLight:
 				o.Lights++
+				used = append(used, how[j.Src])
 				seconds += j.Exposure
 				t := details[j.Label]
 				details[j.Label] = detail{t.Count + 1, t.Seconds + j.Exposure}
@@ -518,6 +526,9 @@ func (d *desk) describe(r *Review, when time.Time) {
 			o.Filters = append(o.Filters, Amount{Name: label, Time: formatHours(details[label].Seconds), Count: details[label].Count})
 		}
 		o.Hours, o.To = formatHours(seconds), it.s.CapturePath
+		if with := equipment(used); with != "" {
+			o.Gear = with
+		}
 		o.Before = nightsBefore(it.s)
 		for _, c := range destinationCautions(it.s, it.p.Jobs) {
 			if strings.HasPrefix(c, "NEW folder") {
@@ -538,11 +549,6 @@ func (d *desk) describe(r *Review, when time.Time) {
 		}
 		o.Notes = append(o.Notes, it.p.Notes...)
 		r.Objects = append(r.Objects, o)
-	}
-	if !several {
-		for i := range r.Objects {
-			r.Objects[i].Gear = ""
-		}
 	}
 	var size int64
 	for _, s := range files {
@@ -577,9 +583,8 @@ func (d *desk) title(it *item) string {
 }
 
 func gearName(g gear) string {
-	program := map[string]string{programNINA: "N.I.N.A.", programASIAIR: "ASIAIR"}[g.program]
 	var parts []string
-	for _, s := range []string{program, cameraFolder(g.camera)} {
+	for _, s := range []string{programName(g.program), cameraFolder(g.camera)} {
 		if s != "" {
 			parts = append(parts, s)
 		}
@@ -891,14 +896,25 @@ func totalOf(s session) string {
 type Kept struct {
 	Name, Hours, Last string
 	Nights            int
-	Filters           []Amount
+	Setups            []Setup
+	EachNight         []KeptNight
 	NoFlats           []string
+	Rejected          int
 }
+
+// Setup is a program and camera with which an object was photographed.
+type Setup struct {
+	Gear, Guide string
+	Filters     []Amount
+}
+
+type KeptNight struct{ When, What string }
 
 // Collection is everything the user has.
 type Collection struct {
 	Root, Hours string
 	Lights      int
+	Unreadable  int
 	Objects     []Kept
 }
 
@@ -914,10 +930,15 @@ func (d *desk) Collection() (Collection, error) {
 	if err != nil {
 		return c, err
 	}
-	all, _, err := readCollection(places, func(int) {})
+	all, unreadable, err := readCollection(places, func(files int) {
+		if d.talk.onProgress != nil && files%25 == 0 {
+			d.talk.onProgress(-1, plural(files, "photo"))
+		}
+	})
 	if err != nil {
 		return c, err
 	}
+	c.Unreadable = unreadable
 	longest, sum := 1.0, 0.0
 	for _, o := range all {
 		sum += o.hours()
@@ -928,21 +949,20 @@ func (d *desk) Collection() (Collection, error) {
 		}
 	}
 	for _, o := range all {
-		k := Kept{Name: o.Name, Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats}
+		k := Kept{Name: o.Name, Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats, Rejected: o.Rejected}
 		for _, p := range o.Places {
 			c.Lights += p.Lights
-			names := make([]string, 0, len(p.Time))
-			for name := range p.Time {
-				names = append(names, name)
+			setup := Setup{Gear: p.gear()}
+			if guides := mostUsed(p.lights(anyFilter), func(s settings) string { return cameraFolder(s.Guide) }); len(guides) > 0 {
+				setup.Guide = strings.Join(guides, " and ")
 			}
-			sort.Strings(names)
-			for _, name := range names {
-				label := filterName(name)
-				if len(o.Places) > 1 {
-					label += ", " + filepath.Dir(p.Place)
-				}
-				k.Filters = append(k.Filters, Amount{Name: label, Time: formatHours(p.Time[name]), Fraction: p.Time[name] / longest})
+			for _, name := range p.filters() {
+				setup.Filters = append(setup.Filters, Amount{Name: filterName(name), Time: formatHours(p.Time[name]), Fraction: p.Time[name] / longest, How: subs(p.lights(name))})
 			}
+			k.Setups = append(k.Setups, setup)
+		}
+		for _, n := range o.eachNight() {
+			k.EachNight = append(k.EachNight, KeptNight{nightLabel(n.Night), n.What})
 		}
 		c.Objects = append(c.Objects, k)
 	}

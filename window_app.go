@@ -36,6 +36,7 @@ type Window struct {
 
 // The automatic check of the window replaces these.
 var (
+	instanceID   = "io.github.codergo93.astrosession"
 	adjustWindow = func(*application.WebviewWindowOptions) {}
 	windowOpened = func(*Window) {}
 	pickFolder   = func(w *Window, title, dir string) (string, error) {
@@ -120,7 +121,7 @@ func openWindow() bool {
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		// Two windows could move the same files at once.
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "io.github.codergo93.astrosession",
+			UniqueID: instanceID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if w.view != nil {
 					w.view.Restore()

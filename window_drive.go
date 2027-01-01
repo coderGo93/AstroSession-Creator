@@ -12,6 +12,7 @@ import (
 
 // An automatic run of the real window: ASTRO_DRIVE is a folder with drive.js,
 // which clicks on the page, and where its reports are written. Never released.
+// window/check uses it in the releases.
 
 var chosenFolders int
 
@@ -39,6 +40,7 @@ func (w *Window) Close() { w.view.Close() }
 func (w *Window) Size(width, height int) { w.view.SetSize(width, height) }
 
 func init() {
+	instanceID += ".check"                                       // it can run next to the real one
 	pickFolder = func(*Window, string, string) (string, error) { // the dialog of the system cannot be clicked
 		chosenFolders++
 		return os.Getenv("ASTRO_PHOTOS"), nil

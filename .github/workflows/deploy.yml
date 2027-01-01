@@ -44,9 +44,15 @@ jobs:
           path: AstroSession_mac.zip
           if-no-files-found: error
 
+  windows-window:
+    name: Windows window
+    uses: ./.github/workflows/windows-window.yml
+    permissions:
+      contents: read
+
   release:
     name: Build & Deploy
-    needs: [test, mac-app]
+    needs: [test, mac-app, windows-window]
     runs-on: ubuntu-latest
     permissions:
       contents: write

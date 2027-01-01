@@ -8,6 +8,8 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `library.go`: con una carpeta `AstroPhotography`, elige `<programa>/<camara>/Objects` segun las fotos; fuera de lugar, pregunta
 - `overview.go`: resumen de lo que ya hay, y noches y objetos que se proponen segun las fotos
 - `memory.go`: carpetas recordadas en cada computadora y busqueda de discos del ASIAIR
+- `settings.go`: equipo, exposicion, ganancia y temperatura segun el encabezado de cada foto
+- `nina.go`: lee de los perfiles de N.I.N.A. donde guarda las fotos; solo lee
 - `history.go`: `AstroSession history.csv`, un renglon por archivo movido
 - `exposure.go`: horas por filtro y filtros sin flats; `open.go`: abre la carpeta si se pide
 - `collection.go`: opcion `all`, toda la coleccion con horas y noches sin flats; solo lee
@@ -29,7 +31,8 @@ captura. Tiene ventana (macOS y Windows, con Wails) y version de terminal (tambi
 - `api.go`: consulta a SIMBAD, solo si no esta en el catalogo
 - `fileops.go`: mover en el mismo disco, copiar y verificar entre discos
 - `AstroSession.command` (macOS: ventana; Linux: terminal) y `AstroSession.bat` (Windows: ventana): bajan la ultima version y la abren
-- `.github/workflows/deploy.yml`: compila y publica binarios al subir un tag `v*`
+- `.github/workflows/deploy.yml`: compila y publica binarios al subir un tag `v*`; `windows-window.yml`:
+  usa la ventana en un Windows real con fotos de mentira (`window/check/`) antes de publicar; a mano prueba tambien el `.bat`
 
 ## Comandos
 - Correr: `go run .` busca la biblioteca desde el directorio actual. Para probar, compilar con
