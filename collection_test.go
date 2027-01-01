@@ -31,7 +31,7 @@ func TestReadCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := tree(t, d.root)
-	got, unreadable, err := readCollection(places, func(int) {})
+	got, unreadable, err := readCollection(places, testZone, func(int) {})
 	if err != nil || unreadable != 1 {
 		t.Fatalf("unreadable = %d, %v", unreadable, err)
 	}
@@ -39,13 +39,14 @@ func TestReadCollection(t *testing.T) {
 	old, new := filepath.Join("Asiair", "ASI2600MC Pro"), filepath.Join("NINA", "ASI2600MC Pro")
 	want := []collected{
 		{Name: "M101 (Pinwheel)", Nights: 2, Last: day(3, 31), NoFlats: []string{"Night_17 Mar 2026, 16 to 17: HaO3"},
-			Places: []placeTotal{{old, 2, exposures{"RGB": 3600, "HaO3": 300}, nil}, {new, 1, exposures{"RGB": 60}, nil}}, Rejected: 1},
+			Places: []placeTotal{{old, 2, exposures{"RGB": 3600, "HaO3": 300}, nil, "", nil}, {new, 1, exposures{"RGB": 60}, nil, "", nil}}, Rejected: 1},
 		{Name: "M97 (Owl Nebula)", Nights: 1, Last: day(2, 1), NoFlats: []string{"Night_02 Feb 2026, 1 to 2: unknown filter"},
-			Places: []placeTotal{{new, 1, exposures{"": 120}, nil}}},
+			Places: []placeTotal{{new, 1, exposures{"": 120}, nil, "", nil}}},
 	}
-	for _, c := range got { // their own test
+	for n, c := range got { // their own test
+		got[n].RejectedIn = nil
 		for i := range c.Places {
-			c.Places[i].Shots = nil
+			c.Places[i].Shots, c.Places[i].Dir, c.Places[i].Extra = nil, "", nil
 		}
 	}
 	if !reflect.DeepEqual(got, want) {

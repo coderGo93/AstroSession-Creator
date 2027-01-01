@@ -6,8 +6,10 @@ import (
 	"embed"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -56,6 +58,7 @@ func (w *Window) AskAgain(night int) (Review, error)            { return w.desk.
 func (w *Window) UseLogs(dir string, night int) (Review, error) { return w.desk.UseLogs(dir, night) }
 func (w *Window) Missing(chosen []int) (string, error)          { return w.desk.Missing(chosen) }
 func (w *Window) Collection() (Collection, error)               { return w.desk.Collection() }
+func (w *Window) Photos(night string) ([]Photo, error)          { return w.desk.Photos(night) }
 func (w *Window) Show(path string) error                        { return w.desk.Show(path) }
 func (w *Window) Quit()                                         { w.app.Quit() }
 
@@ -91,6 +94,24 @@ func (w *Window) ask(p prompt) (string, bool) {
 	return r.text, r.ok
 }
 
+// serve adds the pictures of the collection to the files of the page.
+func (w *Window) serve(page http.Handler) http.Handler {
+	return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/picture" {
+			page.ServeHTTP(out, r)
+			return
+		}
+		side, _ := strconv.Atoi(r.URL.Query().Get("side"))
+		data, err := w.desk.gallery.get(r.Context(), r.URL.Query().Get("id"), min(max(side, 64), maxPictureSide))
+		if err != nil {
+			http.Error(out, err.Error(), http.StatusNotFound)
+			return
+		}
+		out.Header().Set("Content-Type", "image/jpeg")
+		_, _ = out.Write(data)
+	})
+}
+
 // mayClose is false while files move; the page tells why.
 func (w *Window) mayClose() bool {
 	if w.moving.Load() {
@@ -116,7 +137,7 @@ func openWindow() bool {
 		Name:        "AstroSession",
 		Description: "Files the photos of an astrophotography session",
 		Services:    []application.Service{application.NewService(w)},
-		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(page)},
+		Assets:      application.AssetOptions{Handler: w.serve(application.BundledAssetFileServer(page))},
 		ShouldQuit:  w.mayClose,
 		Mac:         application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		// Two windows could move the same files at once.

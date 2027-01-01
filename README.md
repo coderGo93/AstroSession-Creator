@@ -13,7 +13,8 @@ AstroSession Creator is a fast, standalone program written in Go that creates th
 - **One Launcher for Everything**: Next to an `AstroPhotography` folder, it reads the capture program and camera from the photos and picks the folder. It asks only for what the photos do not say, and points out every new folder before creating it.
 - **Mostly Enter**: It finds a connected ASIAIR drive and the photos folder and logs of N.I.N.A., remembers the folders used in each computer, and proposes the night and the object from the photos. When it finishes, it offers the next object.
 - **Exposure and Flats**: The preview adds up the hours per filter, tonight and in total, and warns about filters without flats.
-- **Your Whole Collection**: Open the Collection tab, or type `all` in the terminal when it asks for the photos, to see every object with its nights, hours per filter, equipment, exposures, gain, temperature, rejected lights and nights without flats. It only reads.
+- **Your Whole Collection**: The Collection tab shows every object with your finished picture, its hours and nights. Open one to see the equipment, exposures, gain and temperature of each filter, and each night with its rejected lights and missing flats. In the terminal, type `all` when it asks for the photos. It only reads.
+- **Look at Any Photo**: Open a night to see its lights, rejected lights and flats, in color and stretched, without opening PixInsight. The arrows go to the next one.
 - **What You Have**: It shows how many objects and nights you have when it opens, and the nights of the object you choose.
 - **History**: `AstroSession history.csv`, next to your objects, records where every file came from and where it went.
 - **All Your Sessions**: If an object was captured with several programs or cameras, `PixInsight/All sessions.txt` lists every night and where it is. The photos of each one stay in their own folder.
@@ -32,7 +33,9 @@ First [install the launcher](#recommended-open-with-a-double-click-always-up-to-
 5. Check the night: each number on the strip is an object of the list. Uncheck what you do not want to move, and open **Details** to see the destination folders.
 6. Press **Transfer**. Nothing moves before this. Keep both drives connected until it says **Done**.
 
-If a drive is disconnected halfway, connect it and press **Try again**: it goes on with what is missing. **Collection** shows the hours, nights and missing flats of all your objects, and only reads.
+If a drive is disconnected halfway, connect it and press **Try again**: it goes on with what is missing.
+
+**Collection** only reads. Choose an object, then a night, then a photo; Esc goes back. The picture of each object is the newest JPG or PNG in its `Final` folder.
 
 ### In the terminal (also Linux)
 Run it and follow the questions: photos, object and date. Enter accepts what it proposes, and it shows a preview before asking for confirmation. Type `all` when it asks for the photos to see your collection.

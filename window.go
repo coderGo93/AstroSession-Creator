@@ -21,6 +21,7 @@ type desk struct {
 	memory  memory
 	talk    *dialog
 	onStep  func(Step)
+	gallery gallery
 	lib     library
 	existed bool // the library was there, so if it is not, its drive is missing
 	sources []string
@@ -895,11 +896,14 @@ func totalOf(s session) string {
 // Kept is an object of the collection.
 type Kept struct {
 	Name, Hours, Last string
+	Seconds           float64
 	Nights            int
 	Setups            []Setup
 	EachNight         []KeptNight
 	NoFlats           []string
 	Rejected          int
+	Folders           []string
+	Pictures          []Picture
 }
 
 // Setup is a program and camera with which an object was photographed.
@@ -908,7 +912,13 @@ type Setup struct {
 	Filters     []Amount
 }
 
-type KeptNight struct{ When, What string }
+type KeptNight struct {
+	When, Place, Hours, From, To, Folder string
+	Filters                              []Amount
+	Flats, Logs, Rejected                int
+}
+
+type Picture struct{ ID, Name, Path string }
 
 // Collection is everything the user has.
 type Collection struct {
@@ -930,7 +940,7 @@ func (d *desk) Collection() (Collection, error) {
 	if err != nil {
 		return c, err
 	}
-	all, unreadable, err := readCollection(places, func(files int) {
+	all, unreadable, err := readCollection(places, d.now().Location(), func(files int) {
 		if d.talk.onProgress != nil && files%25 == 0 {
 			d.talk.onProgress(-1, plural(files, "photo"))
 		}
@@ -949,7 +959,7 @@ func (d *desk) Collection() (Collection, error) {
 		}
 	}
 	for _, o := range all {
-		k := Kept{Name: o.Name, Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats, Rejected: o.Rejected}
+		k := Kept{Name: o.Name, Seconds: o.hours(), Hours: formatHours(o.hours()), Last: nightLabel(o.Last), Nights: o.Nights, NoFlats: o.NoFlats, Rejected: o.Rejected}
 		for _, p := range o.Places {
 			c.Lights += p.Lights
 			setup := Setup{Gear: p.gear()}
@@ -961,8 +971,34 @@ func (d *desk) Collection() (Collection, error) {
 			}
 			k.Setups = append(k.Setups, setup)
 		}
+		for _, p := range o.Places {
+			k.Folders = append(k.Folders, p.Dir)
+			pictures := finalPictures(p.Dir)
+			d.gallery.offer(pictures)
+			for _, pic := range pictures {
+				k.Pictures = append(k.Pictures, Picture(pic))
+			}
+		}
 		for _, n := range o.eachNight() {
-			k.EachNight = append(k.EachNight, KeptNight{nightLabel(n.Night), n.What})
+			night := KeptNight{When: nightLabel(n.Night), Folder: n.Dir, Flats: n.Flats, Logs: n.Logs, Rejected: n.Discarded}
+			if len(o.Places) > 1 {
+				night.Place = n.Place
+			}
+			if !n.First.IsZero() {
+				night.From, night.To = n.First.Format("15:04"), n.Last.Format("15:04")
+			}
+			total := 0.0
+			for name, lights := range n.Lights {
+				seconds := 0.0
+				for _, s := range lights {
+					seconds += s.Exposure
+				}
+				total += seconds
+				night.Filters = append(night.Filters, Amount{Name: filterName(name), Time: formatHours(seconds), Count: len(lights), How: subs(lights)})
+			}
+			sort.Slice(night.Filters, func(i, j int) bool { return night.Filters[i].Name < night.Filters[j].Name })
+			night.Hours = formatHours(total)
+			k.EachNight = append(k.EachNight, night)
 		}
 		c.Objects = append(c.Objects, k)
 	}

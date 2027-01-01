@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"image"
+	"image/png"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -30,15 +36,27 @@ func TestEquipmentAndSubs(t *testing.T) {
 
 func TestWindowCollectionDetails(t *testing.T) {
 	d := newDrive(t)
-	photo := func(path, filter, seconds string) {
+	photo := func(path, filter, seconds string, more ...string) {
 		writeFITS(t, filepath.Join(d.root, filepath.FromSlash(asiair+path)), "x", "CREATOR = 'ZWO ASIAIR Plus'", "INSTRUME= 'ZWO ASI2600MC Pro'",
-			"GUIDECAM= 'ZWO ASI174MM Mini'", "FILTER  = '"+filter+"'", "EXPTIME =  "+seconds, "GAIN    = 100")
+			"GUIDECAM= 'ZWO ASI174MM Mini'", "FILTER  = '"+filter+"'", "EXPTIME =  "+seconds, "GAIN    = 100", strings.Join(more, ""))
 	}
-	photo("M101/2026/Mar/Night_17/Lights/a.fit", "RGB", "180.")
-	photo("M101/2026/Mar/Night_17/Lights/b.fit", "RGB", "180.")
+	photo("M101/2026/Mar/Night_17/Lights/a.fit", "RGB", "180.", "DATE-LOC= '2026-03-16T22:00:00'")
+	photo("M101/2026/Mar/Night_17/Lights/b.fit", "RGB", "180.", "DATE-LOC= '2026-03-16T23:00:00'")
 	photo("M101/2026/Mar/Night_17/Flats/f.fit", "RGB", "1.")
 	photo("M101/2026/Mar/Night_19/Lights/c.fit", "", "300.")
 	photo("Rejected/M101/2026/Mar/Night_17/Lights/r.fit", "RGB", "180.")
+	final := filepath.Join(d.root, filepath.FromSlash(asiair+"M101/Final"))
+	writeFile(t, filepath.Join(d.root, filepath.FromSlash(asiair+"M101/2026/Mar/Night_17/Logs/a.txt")), "log")
+	writeFile(t, filepath.Join(final, "old.png"), "broken")
+	writeFile(t, filepath.Join(final, "project.tif"), "x")
+	var png1 bytes.Buffer
+	if err := png.Encode(&png1, image.NewRGBA(image.Rect(0, 0, 400, 200))); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(final, "new.png"), png1.String())
+	if err := os.Chtimes(filepath.Join(final, "old.png"), testNow.AddDate(-1, 0, 0), testNow.AddDate(-1, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
 	w, _ := d.window("")
 	c := must[Collection](t)(w.Collection())
 	if len(c.Objects) != 1 {
@@ -51,9 +69,29 @@ func TestWindowCollectionDetails(t *testing.T) {
 	}}}; !reflect.DeepEqual(o.Setups, want) {
 		t.Errorf("setups %+v\nwant   %+v", o.Setups, want)
 	}
-	if want := []KeptNight{{"Night_19 Mar 2026, 18 to 19", "unknown filter 5m: 1 × 300s, gain 100"},
-		{"Night_17 Mar 2026, 16 to 17", "RGB 6m: 2 × 180s, gain 100. 1 flat"}}; !reflect.DeepEqual(o.EachNight, want) {
+	dir := filepath.Join(d.root, filepath.FromSlash(asiair+"M101"))
+	night := func(day string) string { return filepath.Join(dir, "2026", "Mar", day) }
+	if want := []KeptNight{
+		{When: "Night_19 Mar 2026, 18 to 19", Hours: "5m", Folder: night("Night_19"), Filters: []Amount{{Name: "unknown filter", Time: "5m", Count: 1, How: "1 × 300s, gain 100"}}},
+		{When: "Night_17 Mar 2026, 16 to 17", Hours: "6m", From: "22:00", To: "23:03", Folder: night("Night_17"), Flats: 1, Logs: 1, Rejected: 1,
+			Filters: []Amount{{Name: "RGB", Time: "6m", Count: 2, How: "2 × 180s, gain 100"}}},
+	}; !reflect.DeepEqual(o.EachNight, want) {
 		t.Errorf("nights %+v\nwant   %+v", o.EachNight, want)
+	}
+	if len(o.Pictures) != 2 || o.Pictures[0].Name != "new.png" || !reflect.DeepEqual(o.Folders, []string{dir}) {
+		t.Errorf("pictures %+v, folders %q", o.Pictures, o.Folders)
+	}
+	data, err := w.gallery.get(context.Background(), o.Pictures[0].ID, 100)
+	if small, _, decodeErr := image.Decode(bytes.NewReader(data)); err != nil || decodeErr != nil || small.Bounds().Dx() != 100 || small.Bounds().Dy() != 50 {
+		t.Errorf("picture: %v, %v", err, decodeErr)
+	}
+	for _, id := range []string{"", "x", filepath.Join(dir, "Final", "old.png")} {
+		if _, err := w.gallery.get(context.Background(), id, 100); err == nil {
+			t.Errorf("%q could be read", id)
+		}
+	}
+	if _, err := w.gallery.get(context.Background(), o.Pictures[1].ID, 100); err == nil {
+		t.Error("a broken picture was accepted")
 	}
 	if o.Rejected != 1 || c.Lights != 3 {
 		t.Errorf("rejected %d, lights %d", o.Rejected, c.Lights)

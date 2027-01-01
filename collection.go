@@ -19,7 +19,8 @@ type collected struct {
 	Last    time.Time
 	NoFlats []string
 	// Lights set aside in the Rejected folder. They are not in the totals.
-	Rejected int
+	Rejected   int
+	RejectedIn map[string]int // by place and night
 }
 
 type placeTotal struct {
@@ -27,11 +28,14 @@ type placeTotal struct {
 	Lights int
 	Time   exposures
 	Shots  []shot
+	Dir    string // folder of the object
+	Extra  map[time.Time]nightExtra
 }
 
 // shot is a photo of the collection.
 type shot struct {
 	Night  time.Time
+	Taken  time.Time // zero when unknown
 	Flat   bool
 	Filter string
 	How    settings
@@ -72,53 +76,6 @@ func (p placeTotal) filters() []string {
 	return names
 }
 
-type nightSummary struct {
-	Night time.Time
-	What  string
-}
-
-// eachNight tells what was taken in each night, the last one first.
-func (c collected) eachNight() (nights []nightSummary) {
-	what := make(map[time.Time][]string)
-	for _, p := range c.Places {
-		byNight := make(map[time.Time]map[string][]settings)
-		flats := make(map[time.Time]int)
-		for _, s := range p.Shots {
-			if byNight[s.Night] == nil {
-				byNight[s.Night] = make(map[string][]settings)
-			}
-			if s.Flat {
-				flats[s.Night]++
-			} else {
-				byNight[s.Night][s.Filter] = append(byNight[s.Night][s.Filter], s.How)
-			}
-		}
-		for night, filters := range byNight {
-			for _, name := range p.filters() {
-				if lights := filters[name]; len(lights) > 0 {
-					seconds := 0.0
-					for _, s := range lights {
-						seconds += s.Exposure
-					}
-					text := fmt.Sprintf("%s %s: %s", filterName(name), formatHours(seconds), subs(lights))
-					if len(c.Places) > 1 {
-						text += " (" + p.Place + ")"
-					}
-					what[night] = append(what[night], text)
-				}
-			}
-			if flats[night] > 0 {
-				what[night] = append(what[night], plural(flats[night], "flat"))
-			}
-		}
-	}
-	for night, parts := range what {
-		nights = append(nights, nightSummary{night, strings.Join(parts, ". ")})
-	}
-	sort.Slice(nights, func(i, j int) bool { return nights[i].Night.After(nights[j].Night) })
-	return nights
-}
-
 func (c collected) hours() (total float64) {
 	for _, p := range c.Places {
 		for _, seconds := range p.Time {
@@ -128,6 +85,57 @@ func (c collected) hours() (total float64) {
 	return total
 }
 
+// keptNight is what was taken in a night in one place.
+type keptNight struct {
+	Night                  time.Time
+	Place, Dir             string
+	First, Last            time.Time // zero when unknown
+	Lights                 map[string][]settings
+	Flats, Logs, Discarded int
+}
+
+func (n *keptNight) add(s shot) {
+	if s.Flat {
+		n.Flats++
+		return
+	}
+	n.Lights[s.Filter] = append(n.Lights[s.Filter], s.How)
+	if s.Taken.IsZero() {
+		return
+	}
+	if n.First.IsZero() || s.Taken.Before(n.First) {
+		n.First = s.Taken
+	}
+	if end := s.Taken.Add(time.Duration(s.How.Exposure * float64(time.Second))); end.After(n.Last) {
+		n.Last = end
+	}
+}
+
+// eachNight returns the nights of every place, the last one first.
+func (c collected) eachNight() (nights []*keptNight) {
+	for _, p := range c.Places {
+		in := make(map[time.Time]*keptNight)
+		for _, s := range p.Shots {
+			n := in[s.Night]
+			if n == nil {
+				extra := p.Extra[s.Night]
+				n = &keptNight{Night: s.Night, Place: p.Place, Dir: extra.Dir, Logs: extra.Logs, Discarded: c.RejectedIn[filepath.Join(p.Place, nightLabel(s.Night))], Lights: make(map[string][]settings)}
+				in[s.Night] = n
+				nights = append(nights, n)
+			}
+			n.add(s)
+		}
+	}
+	sort.SliceStable(nights, func(i, j int) bool { return nights[i].Night.After(nights[j].Night) })
+	return nights
+}
+
+// nightExtra is what a night has besides photos.
+type nightExtra struct {
+	Dir  string
+	Logs int
+}
+
 type nightPhotos struct {
 	lights map[string]string // filter in lower case -> as written
 	flats  map[string]bool
@@ -135,10 +143,10 @@ type nightPhotos struct {
 
 // readCollection reads every photo header. unreadable counts the photos that
 // could not be added.
-func readCollection(places []place, progress func(files int)) (all []collected, unreadable int, err error) {
+func readCollection(places []place, loc *time.Location, progress func(files int)) (all []collected, unreadable int, err error) {
 	byKey := make(map[string]*collected)
 	nightsOf := make(map[string]map[time.Time]bool)
-	rejected := make(map[string]int)
+	rejected := make(map[string]map[string]int)
 	files := 0
 	for _, p := range places {
 		names, err := visibleFolders(p.Dir)
@@ -147,7 +155,7 @@ func readCollection(places []place, progress func(files int)) (all []collected, 
 		}
 		for _, name := range names {
 			if name == "Rejected" {
-				if err := countRejected(filepath.Join(p.Dir, name), rejected); err != nil {
+				if err := countRejected(filepath.Join(p.Dir, name), p.String(), rejected); err != nil {
 					return nil, 0, err
 				}
 				continue
@@ -157,23 +165,30 @@ func readCollection(places []place, progress func(files int)) (all []collected, 
 			if err != nil {
 				return nil, 0, err
 			}
-			total := placeTotal{Place: p.String(), Time: make(exposures)}
+			total := placeTotal{Place: p.String(), Time: make(exposures), Dir: dir, Extra: make(map[time.Time]nightExtra)}
 			nights := make(map[time.Time]*nightPhotos)
 			for _, year := range years {
 				if !yearFolder.MatchString(year) {
 					continue
 				}
-				err := walkFiles(filepath.Join(dir, year), func(path string, _ os.FileInfo) {
+				err := walkPhotos(filepath.Join(dir, year), func(path string, _ os.FileInfo, header map[string]string, err error) {
 					kindDir := filepath.Dir(path)
 					nightDir := filepath.Dir(kindDir)
 					kind := filepath.Base(kindDir)
 					night, ok := nightFromFolder(year, filepath.Base(filepath.Dir(nightDir)), filepath.Base(nightDir))
+					if ok {
+						extra := total.Extra[night]
+						extra.Dir = nightDir
+						if kind == "Logs" {
+							extra.Logs++
+						}
+						total.Extra[night] = extra
+					}
 					if !ok || !isFITS(path) || (kind != kindLight && kind != kindFlat) {
 						return
 					}
 					files++
 					progress(files)
-					header, err := readFITSHeader(path)
 					if err != nil {
 						unreadable++
 						return
@@ -184,7 +199,7 @@ func readCollection(places []place, progress func(files int)) (all []collected, 
 						nights[night] = n
 					}
 					filter := header["FILTER"]
-					total.Shots = append(total.Shots, shot{night, kind == kindFlat, filter, settingsFrom(header)})
+					total.Shots = append(total.Shots, shot{night, takenAt(header, path, loc), kind == kindFlat, filter, settingsFrom(header)})
 					if kind == kindFlat {
 						n.flats[strings.ToLower(filter)] = true
 						return
@@ -225,7 +240,10 @@ func readCollection(places []place, progress func(files int)) (all []collected, 
 		}
 	}
 	for key, c := range byKey {
-		c.Nights, c.Rejected = len(nightsOf[key]), rejected[key]
+		c.Nights, c.RejectedIn = len(nightsOf[key]), rejected[key]
+		for _, n := range rejected[key] {
+			c.Rejected += n
+		}
 		all = append(all, *c)
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -237,8 +255,13 @@ func readCollection(places []place, progress func(files int)) (all []collected, 
 	return all, unreadable, nil
 }
 
-// countRejected adds the lights of each object in a Rejected folder.
-func countRejected(dir string, byObject map[string]int) error {
+func takenAt(header map[string]string, path string, loc *time.Location) time.Time {
+	t, _ := captureTime(header, filepath.Base(path), loc)
+	return t
+}
+
+// countRejected adds the lights of each object in a Rejected folder, by night.
+func countRejected(dir, place string, byObject map[string]map[string]int) error {
 	names, err := visibleFolders(dir)
 	if err != nil {
 		return err
@@ -247,7 +270,13 @@ func countRejected(dir string, byObject map[string]int) error {
 		key := objectKey(name)
 		err := walkFiles(filepath.Join(dir, name), func(path string, _ os.FileInfo) {
 			if isFITS(path) && filepath.Base(filepath.Dir(path)) == kindLight {
-				byObject[key]++
+				if byObject[key] == nil {
+					byObject[key] = make(map[string]int)
+				}
+				nightDir := filepath.Dir(filepath.Dir(path))
+				month := filepath.Dir(nightDir)
+				night, _ := nightFromFolder(filepath.Base(filepath.Dir(month)), filepath.Base(month), filepath.Base(nightDir))
+				byObject[key][filepath.Join(place, nightLabel(night))]++
 			}
 		})
 		if err != nil {
@@ -279,7 +308,7 @@ func objectKey(folder string) string {
 
 func showCollection(places []place) {
 	live := newLiveLine()
-	all, unreadable, err := readCollection(places, func(files int) {
+	all, unreadable, err := readCollection(places, time.Local, func(files int) {
 		live.show(-1, fmt.Sprintf("Reading your collection... %d photos", files))
 	})
 	live.clear()

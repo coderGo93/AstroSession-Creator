@@ -22,28 +22,33 @@ func readFITSHeader(path string) (map[string]string, error) {
 		return nil, err
 	}
 	defer f.Close()
+	header, _, err := readHeaderOf(f)
+	return header, err
+}
 
+// readHeaderOf also returns where the image data starts.
+func readHeaderOf(f io.Reader) (map[string]string, int64, error) {
 	header := make(map[string]string)
 	block := make([]byte, fitsBlockSize)
 	for n := 0; n < fitsMaxBlocks; n++ {
 		if _, err := io.ReadFull(f, block); err != nil {
-			return nil, fmt.Errorf("incomplete FITS header: %w", err)
+			return nil, 0, fmt.Errorf("incomplete FITS header: %w", err)
 		}
 		if n == 0 && !strings.HasPrefix(string(block), "SIMPLE  =") {
-			return nil, fmt.Errorf("not a FITS file")
+			return nil, 0, fmt.Errorf("not a FITS file")
 		}
 		for i := 0; i < fitsBlockSize; i += fitsCardSize {
 			card := string(block[i : i+fitsCardSize])
 			key := strings.TrimSpace(card[:8])
 			if key == "END" {
-				return header, nil
+				return header, int64(n+1) * fitsBlockSize, nil
 			}
 			if card[8:10] == "= " {
 				header[key] = parseFITSValue(card[10:])
 			}
 		}
 	}
-	return nil, fmt.Errorf("FITS header has no END")
+	return nil, 0, fmt.Errorf("FITS header has no END")
 }
 
 // parseFITSValue extracts the value of a card, dropping quotes and comment.

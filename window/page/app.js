@@ -258,23 +258,123 @@ Events.On('question', e => {
   if (!dialog.open) dialog.showModal();
 });
 
-// ---- The collection
+// ---- The collection, in three steps: the objects, one object, one photo
+
+const firstPhotos = 24, kinds = [['Lights', 'Lights'], ['Rejected', 'Rejected'], ['Flats', 'Flats']];
+
+// nightPhotos shows the photos of a night, one kind at a time.
+async function nightPhotos(night, box) {
+  box.replaceChildren(h('p', {className: 'bits'}, 'Reading the photos…'));
+  let all;
+  try { all = await go('Photos', night.Folder) || []; } catch (e) { return box.replaceChildren(h('p', {className: 'warn'}, String(e?.message ?? e))); }
+  const groups = kinds.map(([kind, name]) => [kind, name, all.filter(p => p.Kind == kind)]).filter(g => g[2].length);
+  const grid = h('div', {className: 'grid'});
+  const pick = (kind, from = 0) => {
+    const [, name, list] = groups.find(g => g[0] == kind), count = from ? list.length : firstPhotos;
+    tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind == kind));
+    const cells = list.slice(0, count).map((p, i) => h('button', {title: p.Name, 'aria-label': `${name} ${i + 1}${p.Time && ', ' + p.Time}`, onclick: () => viewer(list, i, seen => grid.children[seen] || more)}, photo(p, 120, ''), h('span', {}, p.Time || i + 1)));
+    grid.replaceChildren(...cells);
+    more.hidden = list.length <= count; more.textContent = `Show all ${list.length}`; more.onclick = () => { pick(kind, count); grid.children[count]?.focus(); };
+  };
+  const tabs = h('div', {className: 'kinds', role: 'group', 'aria-label': 'Photos'}, groups.map(([kind, name, list]) => h('button', {'data-kind': kind, onclick: () => pick(kind)}, `${name} ${list.length}`)));
+  const more = h('button', {className: 'link'});
+  box.replaceChildren(tabs, grid, more);
+  groups.length ? pick(groups[0][0]) : box.replaceChildren(h('p', {className: 'bits'}, 'No photos in this folder.'));
+}
+
+// viewer shows one photo large. The arrows go to the others; Esc goes back to
+// the page, to the button that origin gives for the last photo seen.
+function viewer(list, at, origin) {
+  const box = $('viewer'), image = h('div', {className: 'stage'}), text = h('div', {}), count = h('span', {className: 'bits'});
+  const side = () => Math.max(innerWidth, innerHeight);
+  const turn = by => { if (at + by >= 0 && at + by < list.length) { at += by; draw(); } };
+  const back = h('button', {className: 'act', onclick: () => turn(-1)}, 'Previous'), next = h('button', {className: 'act', onclick: () => turn(1)}, 'Next');
+  const draw = () => {
+    const p = list[at];
+    image.replaceChildren(photo(p, side(), p.Name));
+    text.replaceChildren(h('b', {}, p.Name), h('div', {className: 'bits'}, [p.Time, p.How].filter(x => x).join(', ')));
+    count.textContent = `${at + 1} of ${list.length}`;
+    back.setAttribute('aria-disabled', at == 0); next.setAttribute('aria-disabled', at == list.length - 1);
+    say(`${at + 1} of ${list.length}, ${p.Name}`);
+    if (list[at + 1]) new Image().src = picture(list[at + 1], side()); // ready for the next arrow
+  };
+  box.replaceChildren(image, h('div', {className: 'line'}, text, h('div', {className: 'acts'}, list.length > 1 && [count, back, next],
+    h('button', {className: 'act', onclick: () => open(list[at].Path)}, 'Open in its app'), h('button', {className: 'act', onclick: () => box.close()}, 'Close'))));
+  box.onkeydown = e => { const by = {ArrowLeft: -1, ArrowRight: 1}[e.key]; if (by) { e.preventDefault(); turn(by); } };
+  box.onclick = e => { if (e.target == box) box.close(); };
+  box.onclose = () => { image.replaceChildren(); const from = origin(at); from?.focus(); from?.scrollIntoView({block: 'nearest'}); };
+  draw(); box.showModal(); (list.length > 1 ? next : box.querySelector('.act')).focus();
+}
+
+
+let kept = null, order = 'last', opened = null;
+const picture = (p, side) => `/picture?id=${encodeURIComponent(p.ID)}&side=${Math.round(side * Math.min(devicePixelRatio || 1, 2))}`;
+// A picture that cannot be read leaves its place to the drawing.
+const photo = (p, side, alt) => h('img', {src: picture(p, side), alt, loading: 'lazy', decoding: 'async', onerror: e => e.target.replaceWith(dipper())});
+const open = path => go('Show', path).catch(e => { $('viewer').close(); fail(e); });
 
 async function collectionView() {
   try {
     const c = await work('Reading your collection…', () => go('Collection'));
     if (!c) return;
-    view = 'collection'; current('C'); footer();
-    if (!c.Objects?.length) return show(h('h1', {}, 'Nothing here yet'), h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'));
-    show(h('h1', {}, `${c.Hours} of light`), h('div', {className: 'sub'}, `${plural(c.Objects.length, 'object')}, ${plural(c.Lights, 'light')}`),
-      c.Unreadable > 0 && h('p', {className: 'warn'}, `${plural(c.Unreadable, 'photo')} could not be read and ${c.Unreadable == 1 ? 'is' : 'are'} not in the totals.`),
-      h('div', {className: 'col'}, c.Objects.map(o => h('section', {}, h('h2', {}, tidy(o.Name)), h('div', {className: 'bits'}, `${o.Hours} in ${plural(o.Nights, 'night')}. Last: ${tidy(o.Last)}`),
-        (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`)),
-          (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))]),
-        (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n))),
-        h('details', {}, h('summary', {}, 'Each night'), h('dl', {}, (o.EachNight || []).map(n => [h('dt', {}, tidy(n.When)), h('dd', {}, n.What)])),
-          o.Rejected > 0 && h('p', {}, `${plural(o.Rejected, 'rejected light')}, not counted in the hours.`))))));
+    kept = c; objectsView();
   } catch (e) { fail(e); }
+}
+
+const orders = {
+  last: ['Last photographed', () => 0], // as they come
+  hours: ['Most hours', (a, b) => b.Seconds - a.Seconds],
+  name: ['Name', (a, b) => tidy(a.Name).localeCompare(tidy(b.Name), undefined, {numeric: true})],
+};
+function objectsView(back) {
+  view = 'collection'; opened = null; current('C'); footer();
+  const c = kept;
+  if (!c.Objects?.length) return show(h('h1', {}, 'Nothing here yet'), h('p', {className: 'lead'}, 'Your objects appear here after the first transfer.'));
+  const sorted = [...c.Objects].sort(orders[order][1]);
+  show(h('div', {className: 'top'}, h('h1', {}, `${c.Hours} of light`),
+      c.Objects.length > 1 && h('select', {id: 'order', 'aria-label': 'Order', onchange: e => { order = e.target.value; objectsView(); $('order').focus(); }},
+        Object.entries(orders).map(([key, [name]]) => h('option', {value: key, selected: key == order}, name)))),
+    h('div', {className: 'sub'}, `${plural(c.Objects.length, 'object')}, ${plural(c.Lights, 'light')}`),
+    c.Unreadable > 0 && h('p', {className: 'warn'}, `${plural(c.Unreadable, 'photo')} could not be read and ${c.Unreadable == 1 ? 'is' : 'are'} not in the totals.`),
+    h('ul', {className: 'kept'}, sorted.map(o => h('li', {}, h('button', {className: 'card', 'data-name': o.Name, onclick: () => objectView(o)},
+      h('span', {className: 'thumb'}, o.Pictures?.length ? photo(o.Pictures[0], 96, '') : dipper()),
+      h('span', {}, h('b', {}, tidy(o.Name)), h('span', {className: 'bits'}, [...new Set((o.Setups || []).flatMap(s => s.Filters.map(f => f.Name)))].join(', ')),
+        o.NoFlats?.length > 0 && h('span', {className: 'warn'}, `${plural(o.NoFlats.length, 'night')} without all the flats`)),
+      h('span', {className: 'time'}, o.Hours, h('small', {}, plural(o.Nights, 'night')), h('small', {}, tidy(o.Last))))))));
+  if (back) [...main.querySelectorAll('.card')].find(e => e.dataset.name == back)?.focus();
+}
+
+function objectView(o) {
+  view = 'collection'; opened = o; footer();
+  const pictures = o.Pictures || [];
+  let shown = pictures[0];
+  const frame = h('button', {className: 'frame', onclick: () => viewer(pictures, pictures.indexOf(shown), seen => { choose(pictures[seen]); return frame; })});
+  const choose = p => {
+    shown = p;
+    frame.replaceChildren(photo(p, 900, `${tidy(o.Name)}: ${p.Name}`), h('span', {}, p.Name));
+    strip.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.id == p.ID));
+  };
+  const strip = h('div', {className: 'others', role: 'group', 'aria-label': 'Pictures'}, pictures.length > 1 && pictures.map(p =>
+    h('button', {'data-id': p.ID, title: p.Name, 'aria-label': p.Name, onclick: () => choose(p)}, photo(p, 72, ''))));
+  show(h('button', {className: 'link', id: 'back', onclick: () => objectsView(o.Name)}, 'All your objects'),
+    h('div', {className: 'top'}, h('h1', {}, tidy(o.Name)), h('div', {className: 'acts'}, o.Folders.map((f, i) => h('button', {className: 'act', onclick: () => open(f)}, o.Folders.length > 1 ? `Open folder ${i + 1}` : 'Open folder')))),
+    h('div', {className: 'sub'}, `${o.Hours} in ${plural(o.Nights, 'night')}. Last: ${tidy(o.Last)}`),
+    pictures.length ? [frame, strip] : h('p', {className: 'lead bits'}, 'When you save a JPG or PNG in its Final folder, you will see it here.'),
+    h('section', {}, h('h2', {}, 'Light by filter'), (o.Setups || []).map(s => [s.Gear && h('div', {className: 'gear'}, s.Gear, s.Guide && h('span', {className: 'bits'}, `, guided with ${s.Guide}`)),
+      (s.Filters || []).map(f => h('div', {className: 'row'}, h('span', {}, f.Name), h('div', {className: 'bar'}, h('i', {style: `width:${f.Fraction * 100}%`})), h('span', {}, f.Time), h('small', {}, f.How)))])),
+    h('section', {}, h('h2', {}, 'Nights'), (o.NoFlats || []).map(n => h('div', {className: 'warn'}, 'No flats: ' + tidy(n))),
+      (o.EachNight || []).map(n => {
+        const photos = h('div', {className: 'photos'});
+        return h('details', {className: 'night', ontoggle: e => { if (e.target.open && !photos.childElementCount) nightPhotos(n, photos); }},
+          h('summary', {}, h('span', {}, tidy(n.When)), h('span', {className: 'bits'}, n.Filters?.map(f => f.Name).join(', ')), h('span', {}, n.Hours)),
+          h('dl', {}, n.Place && [h('dt', {}, 'With'), h('dd', {}, n.Place)],
+            n.From && [h('dt', {}, 'From'), h('dd', {}, `${n.From} to ${n.To}`)],
+            (n.Filters || []).map(f => [h('dt', {}, f.Name), h('dd', {}, f.How)])),
+          photos,
+          n.Folder && h('button', {className: 'link', onclick: () => open(n.Folder)}, n.Logs ? `Open folder, with ${plural(n.Logs, 'log')}` : 'Open folder'));
+      })));
+  if (shown) choose(shown);
+  $('back').focus({preventScroll: true});
 }
 
 function current(tab) { for (const t of 'TC') $('tab' + t).setAttribute('aria-current', t == tab ? 'page' : 'false'); }
@@ -286,7 +386,9 @@ Events.On('dropped', e => {
   if (busy || !paths?.length) return;
   view == 'library' ? library(paths[0], false) : read(paths);
 });
-addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key == 'o') { e.preventDefault(); view == 'library' ? chooseLibrary() : choosePhotos(); } });
+addEventListener('keydown', e => {
+  if (e.key == 'Escape' && opened && !dialog.open && !$('viewer').open) return objectsView(opened.Name);
+  if ((e.metaKey || e.ctrlKey) && e.key == 'o') { e.preventDefault(); view == 'library' ? chooseLibrary() : choosePhotos(); } });
 
 async function start() {
   try {

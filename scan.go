@@ -45,7 +45,7 @@ type scanResult struct {
 // be given instead of a folder.
 func scanCaptures(root string, loc *time.Location, progress func(files int)) (scanResult, error) {
 	var res scanResult
-	err := walkFiles(root, func(path string, info os.FileInfo) {
+	err := walkPhotos(root, func(path string, info os.FileInfo, header map[string]string, err error) {
 		if !isFITS(path) {
 			res.Ignored++
 			if isForeign(path) {
@@ -53,7 +53,6 @@ func scanCaptures(root string, loc *time.Location, progress func(files int)) (sc
 			}
 			return
 		}
-		header, err := readFITSHeader(path)
 		if err != nil {
 			res.Unreadable = append(res.Unreadable, path)
 			return
@@ -104,6 +103,51 @@ func walkFiles(root string, visit func(path string, info os.FileInfo)) error {
 		}
 		return nil
 	})
+}
+
+// headerReaders is how many headers are read at once: waiting for the drive is
+// what takes the time.
+const headerReaders = 8
+
+// walkPhotos is walkFiles with the header of each FITS file, or why it could
+// not be read. The headers are read ahead, several at once, but visit is called
+// for one file at a time and in the order of walkFiles.
+func walkPhotos(root string, visit func(path string, info os.FileInfo, header map[string]string, err error)) error {
+	type file struct {
+		path   string
+		info   os.FileInfo
+		header map[string]string
+		err    error
+		ready  chan struct{}
+	}
+	ahead, work := make(chan *file, 8*headerReaders), make(chan *file)
+	for range headerReaders {
+		go func() {
+			for f := range work {
+				f.header, f.err = readFITSHeader(f.path)
+				close(f.ready)
+			}
+		}()
+	}
+	var walkErr error // read only after ahead is closed
+	go func() {
+		defer close(ahead)
+		defer close(work)
+		walkErr = walkFiles(root, func(path string, info os.FileInfo) {
+			f := &file{path: path, info: info, ready: make(chan struct{})}
+			ahead <- f
+			if isFITS(path) {
+				work <- f
+			} else {
+				close(f.ready)
+			}
+		})
+	}()
+	for f := range ahead {
+		<-f.ready
+		visit(f.path, f.info, f.header, f.err)
+	}
+	return walkErr
 }
 
 func newCapture(root, path string, size int64, header map[string]string, loc *time.Location) capture {
